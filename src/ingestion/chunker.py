@@ -141,7 +141,7 @@ def chunk_text(text: str, arxiv_id: str) -> list[dict]:
 
             # Overlap: keep last CHUNK_OVERLAP words worth of sentences
             # for the next chunk so context isn't lost at boundaries
-            overlap_sentences = []
+            overlap_sentences: list[str] = []
             overlap_word_count = 0
 
             # Walk backwards through current sentences to build overlap
@@ -284,7 +284,7 @@ def chunk_all_papers(metadata: dict, chunk_log: dict) -> tuple[dict, dict]:
         logger.info(f"[OK]   {arxiv_id} — {len(chunks)} chunks")
 
         # Save progress after every paper
-        save_metadata(metadata)
+        save_metadata(metadata, META_FILE)
         save_chunk_log(chunk_log)
 
     logger.info(f"\n{'='*60}")

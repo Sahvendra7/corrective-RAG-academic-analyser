@@ -21,6 +21,7 @@ import numpy as np
 import faiss
 from pathlib import Path
 from sentence_transformers import SentenceTransformer
+from rank_bm25 import BM25Okapi
 
 # logging.basicConfig(level=logging.INFO, format='%(message)s')
 # ── Config ────────────────────────────────────────────────────────────────────
@@ -30,7 +31,7 @@ import src.config as config
 EMBEDDINGS_DIR  = config.EMBEDDINGS_DIR
 INDEX_PATH      = EMBEDDINGS_DIR / "faiss.index"
 EMBEDDING_MODEL = config.EMBEDDING_MODEL
-EMBEDDING_DIM   = 384   # Must match the model used in embeddings.py
+EMBEDDING_DIM   = 384   # Must match the model used in embeddings.py (BAAI/bge-small-en-v1.5)
 TOP_K_DEFAULT   = config.TOP_K     # Default number of results to return
 
 # ── Logging ───────────────────────────────────────────────────────────────────
@@ -59,9 +60,10 @@ class FAISSStore:
             load_existing: If True, load index from disk on startup
         """
         self.index      = None
-        self.chunk_ids  = []
-        self.registry   = {}
+        self.chunk_ids: list[str]  = []
+        self.registry: dict[str, dict]   = {}
         self.model      = None
+        self.bm25       = None
 
         if load_existing and INDEX_PATH.exists():
             self.load()
@@ -131,6 +133,9 @@ class FAISSStore:
 
         # Load embedding model for query encoding
         self._load_model()
+        
+        # Build BM25 index
+        self._build_bm25()
 
 
     # ── Save / Load ───────────────────────────────────────────────────────────
@@ -178,14 +183,28 @@ class FAISSStore:
 
         # Load model for query encoding
         self._load_model()
+        
+        # Build BM25 index
+        self._build_bm25()
 
 
     def _load_model(self):
         """Load sentence transformer model for encoding queries."""
         if self.model is None:
-            logger.info(f"Loading embedding model: {EMBEDDING_MODEL}")
-            self.model = SentenceTransformer(EMBEDDING_MODEL)
+            logger.info(f"Loading embedding model: {EMBEDDING_MODEL} on CPU")
+            self.model = SentenceTransformer(EMBEDDING_MODEL, device="cpu")
             logger.info("Model loaded.")
+
+    def _build_bm25(self):
+        """Build BM25Okapi index in memory for hybrid search."""
+        if self.bm25 is None and self.chunk_ids and self.registry:
+            logger.info("Building BM25 keyword index in memory...")
+            tokenized_corpus = []
+            for cid in self.chunk_ids:
+                text = self.registry.get(cid, {}).get("text", "")
+                tokenized_corpus.append(text.lower().split())
+            self.bm25 = BM25Okapi(tokenized_corpus)
+            logger.info("BM25 index built.")
 
 
     # ── Search ────────────────────────────────────────────────────────────────
@@ -196,17 +215,21 @@ class FAISSStore:
         top_k: int = TOP_K_DEFAULT,
         year_filter: str | None = None,
         author_filter: str | None = None,
+        sparse_query: str | None = None,
     ) -> list[dict]:
         """
         Search the FAISS index for chunks most similar to the query.
 
         Args:
-            query: Natural language question or search string
+            query: Natural language question or search string (Dense search)
             top_k: Number of results to return
             year_filter: Only return chunks from papers published in this year
                          e.g. "2024"
             author_filter: Only return chunks from papers by this author
                            e.g. "Hinton" (case-insensitive substring match)
+            sparse_query: Optional secondary query string exclusively for BM25 
+                          (keyword) search. Useful for HyDE where 'query' is a 
+                          generated document, but 'sparse_query' is the original user question.
 
         Returns:
             List of result dicts, each containing:
@@ -217,39 +240,55 @@ class FAISSStore:
             logger.error("Index not loaded. Call build() or load() first.")
             return []
 
-        # Step 1: Encode the query into an embedding vector
+        # Step 1: Encode the dense query into an embedding vector
         query_embedding = self.model.encode(
             [query],
             convert_to_numpy=True,
             normalize_embeddings=True,
         ).astype("float32")
 
-        # Step 2: Search FAISS — fetch more results than needed
-        # so we have room to filter by metadata
-        fetch_k = top_k * 10 if (year_filter or author_filter) else top_k
-        fetch_k = min(fetch_k, self.index.ntotal)  # Can't fetch more than we have
+        # Step 2: Fetch candidates using FAISS and BM25
+        fetch_k = top_k * 10 if (year_filter or author_filter) else top_k * 2
+        fetch_k = min(fetch_k, self.index.ntotal)
         
         if fetch_k == 0:
             return []
 
-        scores, indices = self.index.search(query_embedding, fetch_k)
+        # 2a. FAISS Search (Dense)
+        scores_faiss, indices_faiss = self.index.search(query_embedding, fetch_k)
+        indices_faiss = indices_faiss[0].tolist()
 
-        # scores shape: (1, fetch_k) — one query, fetch_k results
-        # indices shape: (1, fetch_k) — row indices into embeddings array
-        scores  = scores[0].tolist()
-        indices = indices[0].tolist()
+        # 2b. BM25 Search (Sparse)
+        # Use sparse_query if provided, otherwise fallback to query
+        bm25_search_text = sparse_query if sparse_query else query
+        tokenized_query = bm25_search_text.lower().split()
+        if self.bm25:
+            bm25_scores = self.bm25.get_scores(tokenized_query)
+            # Get indices of top fetch_k BM25 scores
+            indices_bm25 = np.argsort(bm25_scores)[::-1][:fetch_k].tolist()
+        else:
+            indices_bm25 = []
 
-        # Step 3: Build result list with full metadata
-        results = []
-        for score, idx in zip(scores, indices):
-
-            # FAISS returns -1 for empty slots — skip them
-            if idx == -1:
-                continue
-
+        # Step 3: Reciprocal Rank Fusion (RRF)
+        rrf_scores = {}
+        k_fusion = 60
+        
+        for rank, idx in enumerate(indices_faiss):
+            if idx == -1: continue
             chunk_id = self.chunk_ids[idx]
-            chunk    = self.registry.get(chunk_id)
+            rrf_scores[chunk_id] = rrf_scores.get(chunk_id, 0.0) + 1.0 / (k_fusion + rank + 1)
+            
+        for rank, idx in enumerate(indices_bm25):
+            chunk_id = self.chunk_ids[idx]
+            rrf_scores[chunk_id] = rrf_scores.get(chunk_id, 0.0) + 1.0 / (k_fusion + rank + 1)
 
+        # Sort chunk IDs by RRF score descending
+        fused_chunk_ids = sorted(rrf_scores.keys(), key=lambda cid: rrf_scores[cid], reverse=True)
+
+        # Step 4: Build result list with full metadata and filters
+        results = []
+        for chunk_id in fused_chunk_ids:
+            chunk = self.registry.get(chunk_id)
             if chunk is None:
                 continue
 
@@ -273,7 +312,7 @@ class FAISSStore:
                 "chunk_id":  chunk_id,
                 "arxiv_id":  chunk["arxiv_id"],
                 "text":      chunk["text"],
-                "score":     round(score, 4),
+                "score":     round(rrf_scores[chunk_id], 4),
                 "title":     chunk.get("title", ""),
                 "authors":   chunk.get("authors", []),
                 "published": chunk.get("published", ""),

@@ -320,6 +320,7 @@ if __name__ == "__main__":
         "query"                  : "What is Corrective RAG and how does it improve retrieval?",
         "rewritten_query"        : "Corrective Retrieval Augmented Generation CRAG self-correction mechanism",
         "documents"              : [],
+        "relevant_documents"     : [],
         "grade"                  : "irrelevant",
         "document_grades"        : [],
         "generation"             : "",

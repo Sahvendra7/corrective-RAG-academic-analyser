@@ -81,7 +81,6 @@ def download_papers(queries: list[str], papers_per_query: int, metadata: dict) -
     client = arxiv.Client(
         page_size=50,
         delay_seconds=3,
-        retries=3,
     )
 
     total_downloaded = 0

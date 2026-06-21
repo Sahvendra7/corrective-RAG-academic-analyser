@@ -26,9 +26,11 @@ Usage:
 
 import logging
 import sys
+import typing
 from pathlib import Path
 
 from langgraph.graph import StateGraph, START, END
+from langgraph.graph.state import CompiledStateGraph
 
 # Allow imports from project root
 sys.path.append(str(Path(__file__).resolve().parents[2]))
@@ -103,7 +105,7 @@ def custom_naive_retriever(state: CRAGState) -> dict:
 
 # ── Graph Builder ─────────────────────────────────────────────────────────────
 
-def build_naive_graph() -> StateGraph:
+def build_naive_graph() -> CompiledStateGraph:
     """
     Build and compile the Naive LangGraph state machine.
     """
@@ -156,7 +158,7 @@ def run_naive_query(query: str, verbose: bool = False) -> CRAGState:
             "error"      : str(e),
         }
 
-    return final_state
+    return typing.cast(CRAGState, final_state)
 
 # ── Visualise Graph ───────────────────────────────────────────────────────────
 

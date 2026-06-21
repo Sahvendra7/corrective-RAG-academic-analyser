@@ -16,7 +16,7 @@ EMBEDDINGS_DIR = DATA_DIR / "embeddings"
 META_FILE = PROCESSED_DIR / "metadata.json"
 
 # Constants
-EMBEDDING_MODEL = "all-MiniLM-L6-v2"
+EMBEDDING_MODEL = "BAAI/bge-small-en-v1.5"
 GEMINI_MODEL = "gemini-3.1-flash-lite"
 TOP_K = 3
 MAX_RETRIES = 2

@@ -13,7 +13,7 @@ from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
 from fastapi import Request
 
-sys.path.append(str(Path(__file__).resolve().parents[2]))
+
 
 # Import your LangGraph pipeline
 from src.pipeline.graph import build_graph
@@ -41,7 +41,7 @@ app = FastAPI(
 # Initialize Rate Limiter
 limiter = Limiter(key_func=get_remote_address)
 app.state.limiter = limiter
-app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)  # type: ignore
 
 # Enable CORS for frontend integration
 # NOTE: allow_credentials=True is incompatible with allow_origins=["*"]
@@ -56,8 +56,8 @@ app.add_middleware(
 
 # --- Pydantic Models ---
 class ChatRequest(BaseModel):
-    query: str = Field(..., min_length=1, max_length=2000, example="How does Corrective RAG handle irrelevant documents?")
-    thread_id: str = Field(default="default-thread", example="user-123-session-abc")
+    query: str = Field(..., min_length=1, max_length=2000, examples=["How does Corrective RAG handle irrelevant documents?"])
+    thread_id: str = Field(default="default-thread", examples=["user-123-session-abc"])
     force_web_search: bool = Field(default=False)
 
 # --- Streaming Generator ---

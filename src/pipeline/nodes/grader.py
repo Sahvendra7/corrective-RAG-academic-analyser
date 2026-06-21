@@ -21,6 +21,7 @@ This overall grade is what graph.py uses to decide the next node.
 
 import logging
 import threading
+import typing
 
 from langchain_core.messages import SystemMessage, HumanMessage
 from pydantic import BaseModel, Field
@@ -216,7 +217,7 @@ def grader_node(state: CRAGState) -> dict:
         grade_result = grade_document(query, doc, llm)
         document_grades.append(grade_result)
         
-        graded_doc = dict(doc)
+        graded_doc = typing.cast(Document, dict(doc))
         graded_doc["grade"] = grade_result["grade"]
         updated_documents.append(graded_doc)
         

@@ -102,11 +102,26 @@ def retriever_node(state: CRAGState) -> dict:
             "error": "Empty query received by retriever",
         }
 
+    # ── HyDE (Hypothetical Document Embeddings) ──
+    logger.info("[RETRIEVER] Generating Hypothetical Document (HyDE)...")
+    try:
+        from src.pipeline.llm_factory import get_generator_llm
+        llm = get_generator_llm()
+        hyde_prompt = f"Write a brief, academic-style paragraph answering this question: '{query}'. Do not write a preamble, just the paragraph."
+        hypothetical_doc = llm.invoke(hyde_prompt).content.strip()
+        logger.info(f"[RETRIEVER] HyDE abstract generated: {hypothetical_doc[:80]}...")
+        dense_query = hypothetical_doc
+        sparse_query = query
+    except Exception as e:
+        logger.error(f"[RETRIEVER] HyDE generation failed: {e}. Falling back to standard query.")
+        dense_query = query
+        sparse_query = query
+
     try:
         store = get_store()
 
-        # Search FAISS for top-k most similar chunks
-        raw_results = store.search(query=query, top_k=TOP_K)
+        # Search FAISS for top-k most similar chunks using hybrid routing
+        raw_results = store.search(query=dense_query, sparse_query=sparse_query, top_k=TOP_K)
 
         if not raw_results:
             logger.warning("[RETRIEVER] No results returned from FAISS")
@@ -161,6 +176,7 @@ if __name__ == "__main__":
         "query"           : "How does corrective RAG handle irrelevant documents?",
         "rewritten_query" : "",
         "documents"       : [],
+        "relevant_documents" : [],
         "grade"           : "",
         "document_grades" : [],
         "generation"      : "",

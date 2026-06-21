@@ -291,6 +291,7 @@ if __name__ == "__main__":
         "query"           : "How does RAG work?",
         "rewritten_query" : "",
         "documents"       : [],
+        "relevant_documents" : [],
         "grade"           : "ambiguous",
         "document_grades" : [
             {

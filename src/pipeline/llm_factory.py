@@ -16,6 +16,7 @@ Uses the free Gemini 1.5 Flash model via langchain-google-genai.
 import logging
 import os
 import threading
+from pydantic import SecretStr
 from langchain_google_genai import ChatGoogleGenerativeAI
 
 import src.config as config
@@ -36,7 +37,7 @@ _creative_llm: ChatGoogleGenerativeAI | None = None
 _generator_llm: ChatGoogleGenerativeAI | None = None
 
 
-def _get_api_key() -> str:
+def _get_api_key() -> SecretStr:
     """Load and validate the Gemini API key from the environment."""
     api_key = os.getenv("GEMINI_API_KEY")
     if not api_key:
@@ -45,7 +46,7 @@ def _get_api_key() -> str:
             "Add it to your .env file.\n"
             "Get a free API key at: https://aistudio.google.com/app/apikey"
         )
-    return api_key
+    return SecretStr(api_key)
 
 
 def get_llm() -> ChatGoogleGenerativeAI:
@@ -62,7 +63,7 @@ def get_llm() -> ChatGoogleGenerativeAI:
                 _llm = ChatGoogleGenerativeAI(
                     model=GEMINI_MODEL,
                     temperature=0.0,
-                    google_api_key=api_key,
+                    api_key=api_key,
                     timeout=API_TIMEOUT,
                     max_retries=MAX_RETRIES,
                 )
@@ -84,7 +85,7 @@ def get_creative_llm() -> ChatGoogleGenerativeAI:
                 _creative_llm = ChatGoogleGenerativeAI(
                     model=GEMINI_MODEL,
                     temperature=0.3,
-                    google_api_key=api_key,
+                    api_key=api_key,
                     timeout=API_TIMEOUT,
                     max_retries=MAX_RETRIES,
                 )
@@ -106,7 +107,7 @@ def get_generator_llm() -> ChatGoogleGenerativeAI:
                 _generator_llm = ChatGoogleGenerativeAI(
                     model=GEMINI_MODEL,
                     temperature=0.2,
-                    google_api_key=api_key,
+                    api_key=api_key,
                     timeout=API_TIMEOUT,
                     max_retries=MAX_RETRIES,
                 )
