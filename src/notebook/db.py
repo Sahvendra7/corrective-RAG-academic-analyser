@@ -152,7 +152,7 @@ class NotebookDB:
         )
         return self.get_note(n_id)  # type: ignore[return-value]
 
-    def append_note(self, note_id: str, text: str) -> dict:
+    def append_note(self, note_id: str, text: str) -> dict | None:
         self._write_note(
             "UPDATE notes SET body=body || char(10) || char(10) || ?, updated_at=? WHERE id=?",
             (text, _now(), note_id),

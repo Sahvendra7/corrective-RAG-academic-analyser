@@ -100,6 +100,38 @@ class FakeLLM:
         return _Structured()
 
 
+@dataclass
+class FakeToolLLM:
+    """Scripted tool-calling model for the notes agent: one list of {name, args} per turn."""
+
+    script: list[list[dict]] = field(default_factory=list)
+    structured: dict | None = None  # returned by with_structured_output(...).invoke
+    raises: Exception | None = None
+    seen: list = field(default_factory=list)
+
+    def bind_tools(self, tools):
+        return self
+
+    def invoke(self, messages):
+        self.seen.append(messages)
+        if self.raises:
+            raise self.raises
+        if not self.script:
+            return AIMessage(content="done")
+        calls = self.script.pop(0)
+        return AIMessage(content="", tool_calls=[{**c, "id": f"call_{i}"} for i, c in enumerate(calls)])
+
+    def with_structured_output(self, schema):
+        llm = self
+
+        class _S:
+            def invoke(self, messages):
+                llm.seen.append(messages)
+                return llm.structured
+
+        return _S()
+
+
 @pytest.fixture
 def settings_env(monkeypatch, tmp_path):
     """Isolated settings: hashing embedder, tmp index dir, no keys unless set by the test."""
