@@ -7,6 +7,13 @@
 
 ## 0. Read this first
 
+> **Update, 2026-12-06.** The project now runs on a local model (`qwen3.5:9b` via Ollama), and five
+> measured changes were made after this guide was written: an end-to-end golden-set harness, an
+> attribution rule, a regenerate-once edge, hybrid retrieval with bge-small, and abstention on
+> ambiguous-only evidence. Section 3.C shows the current graph; [§18](#18-measured-improvements-december-2026)
+> has the numbers and the interview talking points. Older sections describe the Gemini-era code
+> and line numbers; where they disagree with §18, §18 is current.
+
 ### 0.1 What was inspected
 
 | Item | Value |
@@ -399,7 +406,8 @@ flowchart TD
     WS --> GEN
     GEN -- "evidence AND answer_text" --> HC[hallucination_checker]
     GEN -- "abstained or LLM failed" --> END1((END))
-    HC --> END1
+    HC -- "unsupported claims, regenerations<br/>and half the time budget left" --> GEN
+    HC -- "otherwise" --> END1
 ```
 
 **Legend.** Edges correspond 1:1 to `graph.py:92-104`:
@@ -411,8 +419,8 @@ flowchart TD
 * `add_edge(rewriter, retriever)` — the **only cycle**; `rewriter_node` increments `retry_count` (`rewriter.py:68-80`), so the cycle is bounded by `Settings.max_rewrites` (default 2, max 5).
 * `add_edge(web_search, generator)` — web search **never** routes back to the grader node; web results are graded *inside* `web_search_node`.
 * `add_conditional_edges(generator, route_after_generator, {hallucination_checker, END})` — verify only if `evidence` and `answer_text` are both non-empty (`graph.py:74-76`).
-* `add_edge(hallucination_checker, END)`.
-* Termination guarantee: `recursion_limit() = 3 × (max_rewrites + 1) + 6` (= 15 with defaults) is passed as `config={"recursion_limit": ...}` (`graph.py:78-80, 118-120`). Tested for `max_rewrites ∈ {0,1,3,5}` in `tests/test_graph.py::test_termination_within_recursion_limit`.
+* `add_conditional_edges(hallucination_checker, route_after_verifier, {generator, END})` — the second cycle (added 2026-12-06): back to the generator, with the unsupported claims as feedback, only if the check ran, listed claims, `regen_count < max_regenerations` (default 1) and less than half of `request_timeout_s` is spent.
+* Termination guarantee: `recursion_limit() = 3 × (max_rewrites + 1) + 6 + 2 × max_regenerations` (= 17 with defaults) is passed as `config={"recursion_limit": ...}` (`graph.py:78-80, 118-120`). Tested for `max_rewrites ∈ {0,1,3,5}` in `tests/test_graph.py::test_termination_within_recursion_limit`.
 * There is **no** retry edge for LLM/Tavily errors; those degrade to warnings. There is **no** conditional edge from `web_search` back to rewriting or to re-grading overall.
 
 ## 3.D Document ingestion and indexing
@@ -2269,6 +2277,49 @@ Read the diagram from top to bottom: you cannot understand `IndexFlatIP` choices
 **Highest-value questions.** (1) Walk through a bad-retrieval request. (2) Why `IndexFlatIP`? (3) What do 91.8 % and 77.09 ms measure? (4) How do you stop invented citations? (5) How safe against prompt injection? (6) Why LangGraph? (7) Why threadpool? (8) How would you scale it? (9) How would you evaluate the grader? (10) What would you do next?
 
 **What I'd do next (say this).** Hand-label a 200-question set incl. unanswerable; measure grader precision/recall; add cross-encoder pre-filter and BM25 hybrid and measure; async clients with cancellation; auth + shared limiter; caching; CI for retrieval benchmark regression; lockfile and Docker.
+
+---
+
+# 18. Measured improvements (December 2026)
+
+Every change was judged on two benchmarks that need no LLM judge:
+
+* **Golden set** (`src/evaluation/golden.jsonl`, `python -m src.evaluation.e2e_eval`): 12 answerable
+  questions with their gold paper, 6 unanswerable ones. Scored deterministically: answered,
+  abstained correctly, citation precision (cited passages from the gold paper), gold paper cited,
+  verifier flag, seconds per node.
+* **Retrieval benchmark** (51 questions, paper hit@k, evidence recall@k) and a new **grader
+  benchmark** (gold-passage recall, other-paper acceptance, unanswerable acceptance, seconds and
+  output tokens per call).
+
+| Step | What changed | Effect (golden set unless stated) |
+|---|---|---|
+| Baseline | qwen3.5:9b, MiniLM dense search | 12/12 answered, 5/6 declined, citation precision 0.73, gold paper cited 0.75, p50 75 s |
+| Attribution rule | Generator must report a paper's own verb ("explores" is not "uses") | Flags 5/12 → 4/12 |
+| Regenerate once | Verifier's unsupported claims sent back to the generator once | Flags 4/12 → 2/12, p50 unchanged |
+| Hybrid + bge-small | TF-IDF and dense rankings fused by RRF; bge-small with its query instruction | Retrieval hit@1 0.745 → 0.843, recall@5 0.504 → 0.651; citation precision 0.73 → 0.96, gold paper cited 0.75 → 1.00; declined 3/6 |
+| Abstain on ambiguous-only | No relevant passage and no web results → fixed message, no LLM call | Declined 6/6, p50 101 → 83 s |
+| Rejected: reason-first grader | Grader writes a ≤12-word reason before the grade | Slower (27.6 → 30.3 s/call), no shorter, more wrong-paper passages accepted; not adopted |
+| Reliability fix | `DeadlineTransport` makes the 120 s LLM timeout a hard limit on streamed Ollama calls | One verifier call had hung for 85 min under memory pressure |
+
+**Talking points.**
+
+1. *Measure before you change.* The harness is deterministic and resumable, so a model or prompt
+   change is a number, not an anecdote. The grader benchmark stopped a plausible change
+   (reason-first) that made things worse.
+2. *Structured output order is reasoning order.* JSON fields are generated left to right. Putting the
+   verdict last fixed false hallucination flags in the verifier; the same idea did not help the grader,
+   which shows why each change is measured on its own.
+3. *Hybrid retrieval.* Dense embeddings blur exact terms (dataset names, acronyms); TF-IDF catches
+   them. Reciprocal rank fusion (`1/(60 + rank)`, summed) needs only ranks, so the two score scales
+   never have to be calibrated. One bug it exposed: keyword-only hits have no cosine score.
+4. *Diagnose the right layer.* Unanswerable questions were "answered" after retrieval improved. The
+   grader benchmark showed the grader never accepted them; the leak was the evidence policy, and the
+   "answers" were declines the metric counted as answers. The fix skips two LLM calls.
+5. *Timeouts on streams.* httpx's timeout is per read; a model that keeps emitting tokens never trips
+   it. A deadline at the transport closes the stream, and Ollama stops generating on disconnect.
+6. *Honest limits.* 18 questions is small; the verifier's flag count moves by 2–4 between runs of the
+   same answers; the retrieval questions were written from the chunks, which favours keywords.
 
 ---
 

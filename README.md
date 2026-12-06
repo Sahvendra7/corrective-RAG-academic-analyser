@@ -11,6 +11,11 @@ search is used when the papers do not contain the answer. Answers cite the passa
 not written by the model, and a grounding check flags claims and numbers the sources do not support.
 When no usable evidence is found the system says so instead of answering.
 
+Retrieval fuses dense (bge-small) and keyword (TF-IDF) search; an answer the grounding check flags is
+rewritten once without the unsupported claims. Every change is measured on a golden set: 12/12
+answerable questions answered with the gold paper cited, 6/6 unanswerable ones declined, on a
+16 GB M4 with `qwen3.5:9b` (see [Evaluation](#evaluation) and [`CHANGELOG.md`](CHANGELOG.md)).
+
 > A grounding check reduces, but does not eliminate, unsupported statements. Verify important
 > claims against the cited passages.
 
@@ -271,6 +276,17 @@ Per-run reports are `reports/e2e_qwen3-5-9b_{baseline,task2,task3,task4}.md` and
 The flag count moves by 2–4 between runs of the same answers (the verifier is an LLM at temperature 0
 on a 9B model), so read it as a trend over runs, not per row.
 
+**Grader benchmark** (local LLM, ~12 min):
+
+```bash
+python -m src.evaluation.grader_benchmark --n 20 --label "my change"
+```
+
+Runs the production grader on the top 5 passages of 20 retrieval-benchmark questions and the 6
+unanswerable golden questions, and appends a row to `reports/grader_benchmark.md`: gold-passage
+recall 1.0, other-paper passages accepted 0.04, unanswerable questions with any passage accepted 0/6,
+27.6 s and 294 output tokens per call for the current grader.
+
 Mean seconds per question: grader 47.1, verifier 13.5, generator 11.3, rewriter 4.0, retrieval 0.7.
 
 **LLM-judged answer evaluation** (uses the configured LLM as generator and judge): `src/evaluation/run_eval.py`,
@@ -291,11 +307,14 @@ src/
                           numeric check), nodes/ (retriever, grader, rewriter, web_search,
                           generator, hallucination)
   api/server.py           FastAPI app + SSE
-  evaluation/             retrieval_benchmark (offline), run_eval / graph_naive / ragas (LLM)
+  evaluation/             e2e_eval + golden.jsonl (end to end), retrieval_benchmark, grader_benchmark,
+                          run_eval / graph_naive / ragas (legacy, LLM-judged)
 ui/app.py                 Streamlit UI
 tests/                    hermetic suite (+ opt-in network/LLM tests)
 reports/                  benchmark results
 docs/AUDIT.md             audit findings and their status
+docs/interview-prep/      architecture deep dive and interview notes
+CHANGELOG.md              what changed, with measured results
 data/processed/           metadata.json, v0.1 texts/chunks, eval set (data/raw, data/index are git-ignored)
 ```
 

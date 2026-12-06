@@ -10,6 +10,18 @@
 
 **Spec:** The "Spec: measured problems" section below. It was written from runs on 2026-12-06 and from `docs/AUDIT.md` §1.6 and §5.
 
+## Status (2026-12-06): done
+
+| Task | Outcome |
+|---|---|
+| 1. Golden set and harness | Done; baseline in `reports/e2e_qwen3-5-9b_baseline.md` |
+| 2. Attribution rule | Adopted; flags 5/12 → 4/12 |
+| 3. Regenerate once | Adopted (`max_regenerations=1`); flags 4/12 → 2/12, p50 unchanged |
+| 4. Hybrid retrieval, then bge-small | Both adopted; citation precision 0.73 → 0.96, gold paper cited 0.75 → 1.00 |
+| 5. Grader reason-first | Rejected by the grader benchmark (slower, less precise). The benchmark showed abstention leaked through ambiguous-only evidence instead; fixed by abstaining without an LLM call (declined 3/6 → 6/6) |
+
+Final numbers are in `CHANGELOG.md` and the README's Evaluation section.
+
 ## Spec: measured problems
 
 1. **End-to-end quality is unmeasured.** AUDIT §1.6 lists this as High. Only retrieval has a benchmark (`reports/retrieval_benchmark.md`). Model choices were made from 3 hand-read questions.
