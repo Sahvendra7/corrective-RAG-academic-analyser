@@ -74,6 +74,7 @@ async def message_events(app: FastAPI, session_id: str, body: "ChatRequest", req
     from src.api.server import serialise_result, sse, stream_events  # server imports this module
 
     db, gate = app.state.db, app.state.gate
+    ended = False  # stream_events sends its own error/done; never send a second pair
     try:
         history = (db.get_session(session_id) or {}).get("messages", [])
         previous = next((m["content"] for m in reversed(history) if m["role"] == "user"), None)
@@ -111,9 +112,12 @@ async def message_events(app: FastAPI, session_id: str, body: "ChatRequest", req
                 stream_events(app.state.graph, state, app.state.slots, request_id, finish=finish)
             ) as events:
                 async for chunk in events:
+                    ended = ended or chunk.startswith('data: {"event": "done"')
                     yield chunk
     except Exception:  # noqa: BLE001 - e.g. the chat was deleted mid-request; never end the stream silently
         logger.exception("message stream failed")
+        if ended:
+            return
         yield sse({"event": "error", "code": "internal", "message": "An internal error occurred. Please try again."})
         yield sse({"event": "done", "request_id": request_id})
 

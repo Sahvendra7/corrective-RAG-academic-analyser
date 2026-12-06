@@ -167,3 +167,16 @@ def test_db_error_before_pipeline_ends_with_error_and_done(client, app):
     app.state.db.add_message = boom
     evs = _ask(client, sid, "What does the retrieval evaluator do?")
     assert [e["event"] for e in evs] == ["error", "done"] and evs[0]["code"] == "internal"
+
+
+def test_failure_after_done_sends_no_second_error(client, monkeypatch):
+    import src.api.server as server
+
+    async def done_then_boom(*a, **k):
+        yield server.sse({"event": "done", "request_id": "x"})
+        raise RuntimeError("late failure")
+
+    monkeypatch.setattr(server, "stream_events", done_then_boom)
+    sid = client.post("/sessions").json()["id"]
+    evs = _ask(client, sid, "What does the retrieval evaluator do?")
+    assert [e["event"] for e in evs] == ["memory_used", "done"]
