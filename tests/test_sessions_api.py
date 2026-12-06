@@ -180,3 +180,13 @@ def test_failure_after_done_sends_no_second_error(client, monkeypatch):
     sid = client.post("/sessions").json()["id"]
     evs = _ask(client, sid, "What does the retrieval evaluator do?")
     assert [e["event"] for e in evs] == ["memory_used", "done"]
+
+
+def test_streams_forbid_proxy_compression(client):
+    # gzip in a proxy (Next's rewrite, nginx) buffers SSE until the stream ends; no-transform turns it off
+    sid = client.post("/sessions").json()["id"]
+    for r in (
+        client.post(f"/sessions/{sid}/messages/stream", json={"query": STANDALONE}),
+        client.post("/chat/stream", json={"query": STANDALONE}),
+    ):
+        assert "no-transform" in r.headers["cache-control"]

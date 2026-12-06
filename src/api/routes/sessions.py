@@ -167,7 +167,7 @@ def router(limiter, admit: Callable[[Request], Any], graph: Callable[[Request], 
         return StreamingResponse(
             message_events(request.app, session_id, body, request_id=uuid.uuid4().hex[:12]),
             media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
         )
 
     return r

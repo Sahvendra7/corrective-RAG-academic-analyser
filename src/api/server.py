@@ -269,7 +269,7 @@ def create_app(graph: Any = None) -> FastAPI:
         return StreamingResponse(
             stream_events(g, state, slots, request_id=uuid.uuid4().hex[:12]),
             media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
         )
 
     app.include_router(sessions.router(limiter, _admit, _graph))
