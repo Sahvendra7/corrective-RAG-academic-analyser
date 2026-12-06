@@ -129,6 +129,11 @@ class Settings(BaseSettings):
     # ── Paths ─────────────────────────────────────────────────────────────────
     index_dir: Path = INDEX_DIR
     metadata_file: Path = META_FILE
+    app_db: Path = DATA_DIR / "app.db"
+
+    # ── Notebook ──────────────────────────────────────────────────────────────
+    notes_recall_min_cosine: float = 0.55
+    note_job_timeout_s: float = 180.0
 
     @model_validator(mode="after")
     def _check_consistency(self) -> Settings:
