@@ -6,7 +6,8 @@ export type Fixtures = {
   messages?: Record<string, Message[]>;
   notes?: Note[];
   noteEvents?: Record<string, NoteEvent[]>;
-  decisions?: Record<string, NoteDecision>;
+  /** Note decision per message; a list is served in order, the last one repeating. */
+  decisions?: Record<string, NoteDecision | NoteDecision[]>;
   /** Events for each stream request, in order; the last list repeats. */
   streams?: StreamEvent[][];
   /** Delay before the stream body is sent, in ms (to observe the streaming state). */
@@ -91,6 +92,7 @@ export async function mockApi(page: Page, fx: Fixtures = {}) {
   const messages: Record<string, Message[]> = structuredClone(fx.messages ?? {});
   const notes = [...(fx.notes ?? [])];
   let streamCount = 0;
+  const decisionReads: Record<string, number> = {};
   const calls: { method: string; path: string; body: unknown }[] = [];
 
   await page.route("**/api/**", async (route: Route) => {
@@ -179,7 +181,10 @@ export async function mockApi(page: Page, fx: Fixtures = {}) {
     }
     if ((m = path.match(/^\/messages\/([^/]+)\/note-decision$/))) {
       const d = fx.decisions?.[m[1]];
-      return d ? ok(d) : ok({ detail: "No note decision for this message" }, 404);
+      if (!d) return ok({ detail: "No note decision for this message" }, 404);
+      if (!Array.isArray(d)) return ok(d);
+      const i = (decisionReads[m[1]] = (decisionReads[m[1]] ?? -1) + 1);
+      return ok(d[Math.min(i, d.length - 1)]);
     }
     if ((m = path.match(/^\/messages\/([^/]+)\/notes\/retry$/))) return ok({ status: "pending" }, 202);
     if (path === "/papers") return ok({ papers: [] });

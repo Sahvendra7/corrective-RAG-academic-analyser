@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { AnswerBlock } from "@/components/AnswerBlock";
 import { Composer } from "@/components/Composer";
+import { NoteStatus } from "@/components/NoteStatus";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { STAGES } from "@/lib/stages";
@@ -50,6 +51,7 @@ function LiveTurn({ s, onOpenNote, onRetry }: { s: ChatStreamState; onOpenNote: 
       )}
       <Stages stages={s.stages} />
       {s.result && <AnswerBlock result={s.result} />}
+      {s.result?.message_id && !s.streaming && <NoteStatus messageId={s.result.message_id} onOpenNote={onOpenNote} />}
       {s.error && (
         <div role="alert" className="flex flex-wrap items-center gap-3 rounded-md border border-line bg-panel px-3.5 py-2.5 text-sm">
           <span>{s.error.message}</span>
@@ -62,13 +64,14 @@ function LiveTurn({ s, onOpenNote, onRetry }: { s: ChatStreamState; onOpenNote: 
   );
 }
 
-function PastTurns({ messages }: { messages: Message[] }) {
+function PastTurns({ messages, onOpenNote }: { messages: Message[]; onOpenNote: (id: string) => void }) {
   return messages.map((m) =>
     m.role === "user" ? (
       <UserTurn key={m.id} text={m.content} rewritten={m.standalone_query} />
     ) : (
       <div key={m.id} className="mb-8">
         {m.result ? <AnswerBlock result={m.result} /> : <p className="font-serif text-lg">{m.content}</p>}
+        <NoteStatus messageId={m.id} onOpenNote={onOpenNote} />
       </div>
     ),
   );
@@ -111,7 +114,7 @@ export function ChatView({
           </div>
         )}
         {chatId && session.isError && <p role="alert" className="text-sm text-muted">This chat could not be loaded. {session.error.message}</p>}
-        <PastTurns messages={messages} />
+        <PastTurns messages={messages} onOpenNote={onOpenNote} />
         {live && <LiveTurn s={live} onOpenNote={onOpenNote} onRetry={() => send(live.question)} />}
       </div>
       <Composer disabled={!!state?.streaming} onSend={send} />
