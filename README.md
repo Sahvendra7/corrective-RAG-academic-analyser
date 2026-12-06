@@ -95,6 +95,11 @@ with no quality gain):
 | `granite4.1:8b` | Grader too lenient (marks almost everything relevant), which defeats the corrective loop |
 | `qwen2.5:3b` / `qwen2.5:1.5b` | 3b works but grades weakly; 1.5b ignores the citation instructions |
 
+On Apple Silicon (Ollama ≥ 0.40) `qwen3.5:9b` already runs on the MLX runner; the separate
+`qwen3.5:9b-mlx` tag gave the same answers at the same speed (~12–15 tok/s on an M4, 16 GB) while
+using ~1.2 GB more memory, so it is not recommended. Expect ~35–55 s per answered question and
+~80–120 s for one the corpus cannot answer (two query rewrites before declining).
+
 Any **OpenAI-compatible** local server works too (LM Studio, llama.cpp `llama-server`, vLLM):
 
 ```bash
