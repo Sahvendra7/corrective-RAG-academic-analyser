@@ -197,6 +197,10 @@ class NotebookDB:
             "UPDATE notes SET deleted_at=?, updated_at=? WHERE id=? AND deleted_at IS NULL", (now, now, note_id)
         ) > 0
 
+    def restore_note(self, note_id: str) -> dict | None:
+        self._write_note("UPDATE notes SET deleted_at=NULL, updated_at=? WHERE id=? AND deleted_at IS NOT NULL", (_now(), note_id))
+        return self.get_note(note_id)
+
     def get_note(self, id: str) -> dict | None:
         rows = self._run("SELECT * FROM notes WHERE id=?", (id,))
         return self._note(rows[0]) if rows else None

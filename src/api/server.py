@@ -46,7 +46,7 @@ from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 from starlette.concurrency import run_in_threadpool
 
-from src.api.routes import sessions
+from src.api.routes import notes, sessions
 from src.config import get_settings
 from src.notebook.db import NotebookDB
 from src.notebook.gate import LLMGate
@@ -273,6 +273,7 @@ def create_app(graph: Any = None) -> FastAPI:
         )
 
     app.include_router(sessions.router(limiter, _admit, _graph))
+    app.include_router(notes.router())
     return app
 
 

@@ -9,6 +9,7 @@ the condense prompt; they are never evidence for the generator.
 """
 
 import asyncio
+import contextlib
 import logging
 import uuid
 from typing import TYPE_CHECKING, Any, AsyncIterator, Callable
@@ -73,40 +74,48 @@ async def message_events(app: FastAPI, session_id: str, body: "ChatRequest", req
     from src.api.server import serialise_result, sse, stream_events  # server imports this module
 
     db, gate = app.state.db, app.state.gate
-    history = (db.get_session(session_id) or {}).get("messages", [])
-    previous = next((m["content"] for m in reversed(history) if m["role"] == "user"), None)
-    turns = db.recent_turns(session_id)
-    user = db.add_message(session_id, "user", body.query, standalone_query=body.query)
-
     try:
-        notes = await run_in_threadpool(
-            lambda: note_index(app).recall(body.query, previous, get_settings().notes_recall_min_cosine)
+        history = (db.get_session(session_id) or {}).get("messages", [])
+        previous = next((m["content"] for m in reversed(history) if m["role"] == "user"), None)
+        turns = db.recent_turns(session_id)
+        user = db.add_message(session_id, "user", body.query, standalone_query=body.query)
+
+        try:
+            notes = await run_in_threadpool(
+                lambda: note_index(app).recall(body.query, previous, get_settings().notes_recall_min_cosine)
+            )
+        except Exception:  # noqa: BLE001 - memory is optional; answer without it
+            logger.exception("note recall failed")
+            notes = []
+        yield sse(
+            {"event": "memory_used", "notes": [{"id": n["id"], "title": n["title"]} for n in notes], "request_id": request_id}
         )
-    except Exception:  # noqa: BLE001 - memory is optional; answer without it
-        logger.exception("note recall failed")
-        notes = []
-    yield sse(
-        {"event": "memory_used", "notes": [{"id": n["id"], "title": n["title"]} for n in notes], "request_id": request_id}
-    )
 
-    query = body.query
-    if needs_condense(query, bool(turns)):
+        query = body.query
+        if needs_condense(query, bool(turns)):
+            async with gate.hold(0):
+                query = await run_in_threadpool(_condense, body.query, turns, notes)
+            if query != body.query:
+                db.set_standalone_query(user["id"], query)
+            yield sse({"event": "rewritten_query", "query": query, "request_id": request_id})
+
+        def finish(final: dict[str, Any]) -> dict[str, Any]:
+            result = serialise_result(final)
+            msg = db.add_message(session_id, "assistant", result["answer"], standalone_query=query, result=result)
+            _queue_note_job(app, msg["id"])
+            return {"message_id": msg["id"], "note_job_id": msg["id"]}
+
+        state = create_initial_state(query, body.paper_ids, body.allow_web_search)
         async with gate.hold(0):
-            query = await run_in_threadpool(_condense, body.query, turns, notes)
-        if query != body.query:
-            db.set_standalone_query(user["id"], query)
-        yield sse({"event": "rewritten_query", "query": query, "request_id": request_id})
-
-    def finish(final: dict[str, Any]) -> dict[str, Any]:
-        result = serialise_result(final)
-        msg = db.add_message(session_id, "assistant", result["answer"], standalone_query=query, result=result)
-        _queue_note_job(app, msg["id"])
-        return {"message_id": msg["id"], "note_job_id": msg["id"]}
-
-    state = create_initial_state(query, body.paper_ids, body.allow_web_search)
-    async with gate.hold(0):
-        async for chunk in stream_events(app.state.graph, state, app.state.slots, request_id, finish=finish):
-            yield chunk
+            async with contextlib.aclosing(
+                stream_events(app.state.graph, state, app.state.slots, request_id, finish=finish)
+            ) as events:
+                async for chunk in events:
+                    yield chunk
+    except Exception:  # noqa: BLE001 - e.g. the chat was deleted mid-request; never end the stream silently
+        logger.exception("message stream failed")
+        yield sse({"event": "error", "code": "internal", "message": "An internal error occurred. Please try again."})
+        yield sse({"event": "done", "request_id": request_id})
 
 
 def router(limiter, admit: Callable[[Request], Any], graph: Callable[[Request], Any]) -> APIRouter:

@@ -156,3 +156,14 @@ def test_chat_stream_endpoint_unchanged(client):
 
 def test_unknown_session_stream_is_404(client):
     assert client.post("/sessions/nope/messages/stream", json={"query": "q"}).status_code == 404
+
+
+def test_db_error_before_pipeline_ends_with_error_and_done(client, app):
+    sid = client.post("/sessions").json()["id"]
+
+    def boom(*a, **k):
+        raise RuntimeError("chat gone")
+
+    app.state.db.add_message = boom
+    evs = _ask(client, sid, "What does the retrieval evaluator do?")
+    assert [e["event"] for e in evs] == ["error", "done"] and evs[0]["code"] == "internal"

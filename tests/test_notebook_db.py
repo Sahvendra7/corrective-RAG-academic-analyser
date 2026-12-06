@@ -116,3 +116,12 @@ def test_note_for_deleted_chat_keeps_no_dangling_source(notebook_db):
     notebook_db.delete_session(s)
     note = _note(notebook_db, s, m)
     assert note["source_session_id"] is None and note["source_message_id"] is None
+
+
+def test_restore_note_clears_deleted_at_and_bumps_version(notebook_db):
+    n = _note(notebook_db)["id"]
+    notebook_db.delete_note(n)
+    v = notebook_db.version
+    assert notebook_db.restore_note(n)["deleted_at"] is None
+    assert notebook_db.version > v and [x["id"] for x in notebook_db.list_notes()] == [n]
+    assert notebook_db.restore_note("nope") is None
