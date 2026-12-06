@@ -108,3 +108,11 @@ def test_append_guard_is_atomic(notebook_db):
     notebook_db._write_note("UPDATE notes SET user_edited=1 WHERE id=?", (n["id"],))
     assert notebook_db.append_note(n["id"], "x", only_if_unedited=True) is None
     assert notebook_db.get_note(n["id"])["body"] == "body"
+
+
+def test_note_for_deleted_chat_keeps_no_dangling_source(notebook_db):
+    s = notebook_db.create_session()["id"]
+    m = notebook_db.add_message(s, "assistant", "a")["id"]
+    notebook_db.delete_session(s)
+    note = _note(notebook_db, s, m)
+    assert note["source_session_id"] is None and note["source_message_id"] is None

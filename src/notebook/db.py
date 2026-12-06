@@ -85,8 +85,13 @@ class NotebookDB:
         return self._rowcount("UPDATE sessions SET title=? WHERE id=?", (title, id)) > 0
 
     def delete_session(self, id: str) -> bool:
-        self._run("UPDATE notes SET source_session_id=NULL, source_message_id=NULL WHERE source_session_id=?", (id,))
-        return self._rowcount("DELETE FROM sessions WHERE id=?", (id,)) > 0
+        # One transaction: notes lose their source ids and messages go (cascade) together.
+        with self._lock:
+            with self._conn:
+                self._conn.execute(
+                    "UPDATE notes SET source_session_id=NULL, source_message_id=NULL WHERE source_session_id=?", (id,)
+                )
+                return self._conn.execute("DELETE FROM sessions WHERE id=?", (id,)).rowcount > 0
 
     # ── messages ──────────────────────────────────────────────────────────────
     @staticmethod
@@ -145,11 +150,19 @@ class NotebookDB:
 
     def create_note(self, title, body, paper_ids, session_id, message_id) -> dict:
         n_id, now = _id(), _now()
-        self._write_note(
-            "INSERT INTO notes (id,title,body,paper_ids,source_session_id,source_message_id,created_at,updated_at)"
-            " VALUES (?,?,?,?,?,?,?,?)",
-            (n_id, title, body, json.dumps(list(paper_ids)), session_id, message_id, now, now),
-        )
+        with self._lock:
+            with self._conn:
+                # The chat may have been deleted while the note job ran: keep the note, drop the dangling source.
+                if not self._conn.execute("SELECT 1 FROM sessions WHERE id=?", (session_id,)).fetchone():
+                    session_id = None
+                if not self._conn.execute("SELECT 1 FROM messages WHERE id=?", (message_id,)).fetchone():
+                    message_id = None
+                self._conn.execute(
+                    "INSERT INTO notes (id,title,body,paper_ids,source_session_id,source_message_id,created_at,updated_at)"
+                    " VALUES (?,?,?,?,?,?,?,?)",
+                    (n_id, title, body, json.dumps(list(paper_ids)), session_id, message_id, now, now),
+                )
+            self.version += 1
         return self.get_note(n_id)  # type: ignore[return-value]
 
     def append_note(self, note_id: str, text: str, *, only_if_unedited: bool = False) -> dict | None:
