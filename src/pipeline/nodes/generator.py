@@ -93,11 +93,14 @@ def select_evidence(state: CRAGState) -> list[Document]:
     elif state.get("grader_failed"):
         chosen = [d for d in local if d.get("grade") in (GRADE_UNGRADED, GRADE_AMBIGUOUS, GRADE_RELEVANT)]
     else:
-        chosen = [d for d in local if d.get("grade") == GRADE_AMBIGUOUS]
-        chosen += sorted(
+        # Ambiguous paper passages are on topic but do not answer the question. Alone they only
+        # produced "the sources do not contain the answer" after two LLM calls, so abstain instead;
+        # alongside usable web results (CRAG's "ambiguous" action) they still add context.
+        usable_web = sorted(
             [d for d in web if d.get("grade") in (GRADE_RELEVANT, GRADE_AMBIGUOUS)],
             key=lambda d: d.get("grade") != GRADE_RELEVANT,
         )
+        chosen = [d for d in local if d.get("grade") == GRADE_AMBIGUOUS] + usable_web if usable_web else []
     return [d for d in chosen if d.get("grade") != GRADE_IRRELEVANT][: settings.max_evidence_docs]
 
 

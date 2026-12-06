@@ -264,9 +264,12 @@ resumes. Results, `qwen3.5:9b` on an M4 (16 GB), 2026-12-06:
 | Baseline | 12/12 | 5/6 | 0.73 | 0.75 | 5/12 | 75 / 100 |
 | + attribution rule (Task 2) | 12/12 | 4/6 | 0.75 | 0.75 | 4/12 | 82 / 178 |
 | + regenerate once from verifier feedback (Task 3) | 12/12 | 4/6 | 0.73 | 0.75 | 2/12 | 74 / 174 |
-| + hybrid search and bge-small (Task 4, current) | 12/12 | 3/6 | **0.96** | **1.00** | 4/12 | 101 / 215 |
+| + hybrid search and bge-small (Task 4) | 12/12 | 3/6 | **0.96** | **1.00** | 4/12 | 101 / 215 |
+| + abstain when only off-topic passages remain (Task 5, current) | 12/12 | **6/6** | **0.96** | **1.00** | 6/12 | 83 / 174 |
 
-Per-run reports are `reports/e2e_qwen3-5-9b_{baseline,task2,task3}.md` and `reports/e2e_qwen3-5-9b.md`.
+Per-run reports are `reports/e2e_qwen3-5-9b_{baseline,task2,task3,task4}.md` and `reports/e2e_qwen3-5-9b.md`.
+The flag count moves by 2–4 between runs of the same answers (the verifier is an LLM at temperature 0
+on a 9B model), so read it as a trend over runs, not per row.
 
 Mean seconds per question: grader 47.1, verifier 13.5, generator 11.3, rewriter 4.0, retrieval 0.7.
 
@@ -308,8 +311,11 @@ data/processed/           metadata.json, v0.1 texts/chunks, eval set (data/raw, 
   compound split at its only hyphen is dropped.
 * **No reranker.** Retrieval is bge-small dense search fused with TF-IDF; a cross-encoder reranker
   was not added because hybrid search already finds a gold paper for all 12 answerable golden questions.
-* **Abstention got harder as retrieval got better.** With hybrid search the grader accepts keyword
-  matches for 3 of the 6 unanswerable golden questions (was 1 of 6); see `reports/e2e_qwen3-5-9b.md`.
+* **Abstention needs a relevant passage or usable web results.** When every paper passage is graded
+  ambiguous (on topic, not answering) and web search found nothing usable, the pipeline abstains
+  without an LLM call, even if a partial answer could have been written from those passages.
+  The grader benchmark (`reports/grader_benchmark.md`) found a relevant passage for all 20
+  answerable questions it checked.
 * **Stateless conversations.** Each question is answered independently.
 * **Rate limiting and the concurrency cap are per process**; run behind a shared limiter if you
   start several workers.

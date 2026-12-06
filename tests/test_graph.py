@@ -46,7 +46,22 @@ def test_ambiguous_loop_is_bounded_and_never_duplicates(tiny_store, fake_llm, se
     ids = [d["chunk_id"] for d in state["documents"]]
     assert len(ids) == len(set(ids)) == 5  # retries fetched new passages only
     assert WEB_NO_KEY in state["warnings"]
-    assert state["evidence"] and all(d["grade"] == "ambiguous" for d in state["evidence"])
+    # Only ambiguous passages and no web results: abstain without a generation call.
+    assert state["evidence"] == [] and "generate" not in fake_llm.calls
+    assert state["generation"].startswith("I could not find evidence")
+
+
+def test_ambiguous_passages_join_usable_web_results(tiny_store, fake_llm, fake_web, settings_env):
+    settings_env.setenv("CRAG_MAX_REWRITES", "0")
+    get_settings.cache_clear()
+    results, _ = fake_web
+    results.append(WEB_RESULT)
+    fake_llm.grade_fn = lambda q, t: "relevant" if t.startswith("Corrective RAG uses") else "ambiguous"
+    state = run_query("What is corrective RAG?")
+    sources = [d["source"] for d in state["evidence"]]
+    assert "web" in sources and "faiss" in sources  # paper context kept next to the web answer
+    assert all(d["grade"] == "ambiguous" for d in state["evidence"] if d["source"] == "faiss")
+    assert "generate" in fake_llm.calls
 
 
 @pytest.mark.parametrize("max_rewrites", [0, 1, 3, 5])
