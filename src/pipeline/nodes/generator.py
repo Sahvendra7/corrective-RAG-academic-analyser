@@ -60,11 +60,12 @@ Rules:
 1. Use ONLY the information in the <source> passages. Do not use outside knowledge.
 2. Support every factual sentence with citation markers such as [1] or [2][3], using the source ids.
 3. Cite only a source that actually states the claim. Never cite a source for something it does not say.
-4. Sources with type="web" are web pages, not the papers; say so when you rely on them.
-5. If the passages answer only part of the question, answer that part and state clearly what is not covered.
+4. Report what a paper did with the source's own verb: if a source says a paper explores, surveys, proposes or evaluates something, say exactly that; never upgrade it to "uses", "shows" or "proves". Do not attribute a mechanism to a method unless the source describes that mechanism.
+5. Sources with type="web" are web pages, not the papers; say so when you rely on them.
+6. If the passages answer only part of the question, answer that part and state clearly what is not covered.
    If they do not answer it at all, say that the provided sources do not contain the answer.
-6. If sources disagree, report the disagreement and cite both sides.
-7. Be precise and concise. Do not add a list of sources or references at the end; it is generated separately.
+7. If sources disagree, report the disagreement and cite both sides.
+8. Be precise and concise. Do not add a list of sources or references at the end; it is generated separately.
 {UNTRUSTED_NOTICE}"""
 
 GENERATOR_HUMAN_PROMPT = """Question: {query}

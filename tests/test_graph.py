@@ -169,3 +169,10 @@ def test_missing_api_key_gives_clean_error(tiny_store, settings_env):
     state = run_query("What does the retrieval evaluator do?")
     assert state["error"] == "LLMNotConfiguredError"
     assert state["generation"] == LLM_NOT_CONFIGURED
+
+
+def test_generator_prompt_requires_faithful_attribution():
+    from src.pipeline.nodes.generator import GENERATOR_SYSTEM_PROMPT
+
+    rule = next(line for line in GENERATOR_SYSTEM_PROMPT.splitlines() if "explores" in line)
+    assert '"uses"' in rule
