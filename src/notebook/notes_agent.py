@@ -30,6 +30,8 @@ Rules:
 - Write notes in the source's own verbs ("the paper reports", "they show"), never as established fact.
 - One idea per note. Title <= {MAX_TITLE} chars, body <= {MAX_BODY}, append <= {MAX_APPEND}.
 - Prefer update_note on an existing note about the same paper and topic over a new note.
+- If no similar note covers this paper and topic and the answer reports a finding from a cited paper, create_note.
+- Skip answers that say the sources do not cover the question.
 - Skip chit-chat, answers with no new finding, and anything already noted.
 - Use search_notes if the similar notes shown are not enough. You have at most {MAX_TOOL_CALLS} tool calls.
 - End with exactly one of create_note, update_note or skip, each with a reason of at most {MAX_REASON_WORDS} words."""

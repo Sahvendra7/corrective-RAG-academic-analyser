@@ -147,6 +147,7 @@ def play(agent: Callable, turns: list[dict], answers: dict[str, dict], embedder,
                     "seconds": round(time.perf_counter() - start, 2),
                     "recalled_papers": [n["paper_ids"] for n in recalled],
                     "rewritten": query != t["question"],
+                    "cited_papers": sorted({c["arxiv_id"] for c in result["citations"] if c.get("arxiv_id")}),
                     "retrieved_papers": [e["arxiv_id"] for e in result["evidence"] if e["arxiv_id"]],
                 }
             )
@@ -174,6 +175,10 @@ def note_precision(notes: list[dict], answers: dict[str, dict], llm) -> float | 
     return _share(ok)
 
 
+def _accuracy(rows: list[dict]) -> float | None:
+    return _share([r["action"] == r["expected_action"] for r in rows])
+
+
 def summarise(rows: list[dict], notes: list[dict], answers: dict[str, dict], embedder, llm) -> dict[str, Any]:
     m = decision_confusion(rows)
     recalls = [
@@ -184,6 +189,8 @@ def summarise(rows: list[dict], notes: list[dict], answers: dict[str, dict], emb
     recalls = [x for x in recalls if x is not None]
     return {
         "decision_accuracy": sum(m[e][e] for e in m) / len(rows),
+        # turns whose answer cites the gold paper: the expected action assumes a usable answer
+        "decision_accuracy_usable": _accuracy([r for r in rows if r["gold_paper"] is None or r["gold_paper"] in r["cited_papers"]]),
         "confusion": m,
         "notes": len(notes),
         "note_recall": statistics.mean(recalls) if recalls else None,
@@ -204,6 +211,7 @@ def _fmt(x: Any) -> str:
 def to_markdown(model: str, results: dict[str, tuple[dict, list[dict]]]) -> str:
     cols = [
         ("decision_accuracy", "decision acc."),
+        ("decision_accuracy_usable", "decision acc. (gold paper cited)"),
         ("note_recall", "note recall"),
         ("note_precision", "note precision (LLM-judged)"),
         ("notes", "notes"),
