@@ -117,7 +117,7 @@ class Settings(BaseSettings):
     verify_grounding: bool = True
 
     # ── API ───────────────────────────────────────────────────────────────────
-    cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:8501"])
+    cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:3000"])
     rate_limit: str = "20/minute"
     request_timeout_s: float = Field(180.0, gt=0)
     max_concurrent_requests: int = Field(4, ge=1)

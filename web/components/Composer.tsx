@@ -21,7 +21,7 @@ export function Composer({ disabled, onSend, dock }: { disabled: boolean; onSend
       <input
         aria-label="Ask a question"
         placeholder="Ask a question or a follow-up"
-        className="min-w-0 flex-1 bg-transparent text-paper outline-none placeholder:text-muted disabled:opacity-60"
+        className="min-w-0 flex-1 rounded-sm bg-transparent text-paper placeholder:text-muted disabled:opacity-60"
         value={value}
         disabled={disabled}
         maxLength={2000}

@@ -398,3 +398,57 @@ the agent part isn't built yet.
   wrong-paper accepted · p50 83 s on a 16 GB M4.
 * **Your stories**: verdict-last schema · rejected reason-first grader · abstention leak found by
   the grader benchmark · 85-minute hang and the transport deadline.
+
+---
+
+## Part 10: Memory and the notes agent (the research notebook)
+
+**Q1. Short-term vs long-term memory in this project?**
+* **Short-term** is the chat: the last few turns of a session (`recent_turns`). It is used only to
+  turn a follow-up ("and on which dataset?") into a standalone query (`condense`), so retrieval
+  never sees "it" or "that paper".
+* **Long-term** is the notebook: notes stored in SQLite and embedded with the same model as the
+  papers. Before each question the top notes are recalled (cosine ≥ 0.55) and shown to the user
+  (`memory_used`) and to the condenser. Notes outlive the chat they came from.
+
+**Q2. What can the notes agent do, and what stops it from doing damage?**
+Four tools: `search_notes`, `create_note`, `update_note` (append only, never rewrite) and `skip`.
+Limits are enforced in code, not in the prompt: at most 3 tool calls, title ≤ 60 chars, body ≤ 600,
+append ≤ 400, a reason of 1–20 words on every write. A call that breaks a limit is rejected with an
+error the model can read and retry; running out of calls ends in `failed`, not in a half-written
+note. It runs after the answer is shown, in the background, so a slow or failed decision never
+delays the user.
+
+**Q3. How does a user trust or correct it?**
+Every decision is visible ("Added to “X”: reason", "No note: reason"). Every change is an event in
+`note_events` (created/updated by the agent or edited by the user, with the reason and the message
+it came from), shown as the note's history. Users can pin, edit, delete (with undo) and export.
+User edits always win: the agent never rewrites a note and refuses to append to one the user has
+edited (checked atomically). A note may only cite papers the answer cited.
+
+**Q4. How do you evaluate a memory-writing agent?**
+Script conversations where you know the right action per turn (create, update or skip) and the
+facts a good note should hold, then measure:
+* **decision accuracy / confusion matrix**: did it create, update or skip when it should?
+* **note recall** (key facts present) and **note precision** (notes supported by the sources,
+  checked with the same grounding check as answers);
+* **duplicates** (near-identical notes, cosine > 0.9);
+* **memory recall@3**: when a later turn needs an earlier paper, is it in the top-3 recalled notes?
+* **rewrite hit@5**: does the condensed follow-up retrieve the gold paper?
+* **cost**: tool calls, rejected calls and seconds per turn.
+Compare against a baseline (here, a single structured call), on identical answers so only the
+decision differs.
+
+**Q5. How do you read this project's numbers?**
+On qwen3.5:9b, neither approach is good: decision accuracy 0.29 (agent) vs 0.33 (single call). The
+interesting part is *how* they fail. The agent is cautious (most misses are skips), writes half as
+many notes and has some memory recall (0.20 vs 0.00); the single call over-creates and never
+updates. Accuracy rises to 0.38 for both when you only count turns whose answer cites the gold
+paper, so part of the error is upstream (a weak answer gives the agent nothing to note). Note recall
+is 0 for both because the 5-gram overlap metric is too strict for paraphrased notes: a metric
+problem to fix before drawing conclusions. 21 turns and one run is a small sample; say so.
+
+**Q6. What would you improve next?**
+A larger model or few-shot examples for the decision, a softer note-recall metric (embedding or
+LLM-judged with a check on a sample), keeping the condenser from pulling in note titles from other
+chats, and more scripted chats so differences are measurable.

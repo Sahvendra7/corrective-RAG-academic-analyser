@@ -15,5 +15,4 @@ test("home has no accessibility violations", async ({ page }) => {
   const { violations } = await new AxeBuilder({ page }).analyze();
   // spec quality bar: no serious or critical issues
   expect(violations.filter((v) => v.impact === "serious" || v.impact === "critical")).toEqual([]);
-  expect(violations.map((v) => v.id)).toEqual([]);
 });

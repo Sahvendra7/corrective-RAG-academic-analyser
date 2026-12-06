@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026-12-07 — research notebook
+
+### Added
+- Chat sessions with follow-ups: SQLite store (`src/notebook/`), `condense` turns a follow-up into a
+  standalone query from the chat history and recalled notes; routes under `/sessions`.
+- Notes agent (LangGraph tool agent: `search_notes`, `create_note`, `update_note`, `skip`; at most
+  3 calls, length and reason limits enforced in code) runs after each answer; every note keeps an
+  event history; routes under `/notes` and `/messages/{id}/note-decision`; Markdown export.
+- Notes-agent evaluation (`python -m src.evaluation.notes_eval`, 6 scripted chats, 21 turns) against
+  a single-call baseline. qwen3.5:9b: decision accuracy 0.29 (agent) vs 0.33 (single call), 0.38
+  for both on turns citing the gold paper; memory recall@3 0.20 vs 0.00; rewrite hit@5 0.67.
+- Next.js UI in `web/`: chats, chat and notebook panels, citation hover cards, command menu
+  (Cmd/Ctrl+K), gold ring motion for pipeline stages and saved notes (snaps with reduced motion).
+  Vitest unit tests and a Playwright suite with axe checks on phone, tablet and desktop.
+
+### Removed
+- The Streamlit UI (`ui/`, `tests/test_ui.py`) and the `streamlit` dependency. The default CORS
+  origin is now `http://localhost:3000`.
+
 ## 2026-12-06 — local model and measured improvements
 
 Runs fully locally on a 16 GB M4: Ollama `qwen3.5:9b` (thinking off). Every change below was

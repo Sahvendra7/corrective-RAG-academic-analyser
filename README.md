@@ -2,7 +2,8 @@
 
 Question answering over a corpus of arXiv papers with **cited, page-level evidence**, built with
 LangGraph, FAISS, sentence-transformers, a **local LLM** (Ollama by default) and FastAPI, with a
-Streamlit UI. No paid LLM API is needed.
+Next.js research notebook UI (chats with follow-ups, and a notes agent that keeps notes on what you
+learn). No paid LLM API is needed.
 
 It implements the corrective loop of [CRAG (Yan et al., 2024)](https://arxiv.org/abs/2401.15884):
 retrieved passages are graded, the query is rewritten when retrieval is ambiguous, and a Tavily web
@@ -151,8 +152,18 @@ appends to `metadata.json`), then rebuild. Rebuilding is a full rebuild by desig
 
 ```bash
 uvicorn src.api.server:app --port 8000      # API docs at http://localhost:8000/docs
-streamlit run ui/app.py                      # UI at http://localhost:8501 (CRAG_API_URL to point elsewhere)
+cd web && npm install && npm run dev         # UI at http://localhost:3000 (proxies /api to port 8000)
 ```
+
+The UI (`web/`, Next.js + Tailwind + shadcn) has three panels: chats, the chat itself and the
+notebook. A follow-up question is condensed into a standalone query using the chat history and the
+notes recalled for it. After each answer a notes agent decides, in the background, whether to
+create a note, add to an existing one or skip, with a one-line reason; every note keeps its history
+(created/updated by the agent or edited by you) and can be pinned, edited, deleted with undo and
+exported as Markdown. Chats and notes are stored in SQLite (`data/app.db`). Gold rings show the
+pipeline stages and fly into the notebook when a note is saved; with reduced motion they snap
+instead of moving. `cd web && npm test` runs the unit tests, `npm run e2e` the Playwright suite
+(mocked API, including axe checks on phone, tablet and desktop with and without reduced motion).
 
 | Endpoint | Purpose |
 |---|---|
@@ -161,6 +172,10 @@ streamlit run ui/app.py                      # UI at http://localhost:8501 (CRAG
 | `GET /papers` | indexed papers (used by the UI's paper filter) |
 | `POST /chat` | `{"query", "paper_ids"?, "allow_web_search"?}` → JSON result |
 | `POST /chat/stream` | same input; SSE `node_update`* → `result` → `done` (or `error` → `done`); `: keepalive` comments every 15 s |
+| `POST/GET /sessions`, `GET/PATCH/DELETE /sessions/{id}` | chats |
+| `POST /sessions/{id}/messages/stream` | ask in a chat; SSE `memory_used` → `rewritten_query`? → `node_update`* → `result` (with `message_id`) → `done` |
+| `GET /messages/{id}/note-decision` | what the notes agent did for an answer (`pending`, `create`, `update`, `skip`, `failed`) |
+| `GET /notes`, `PATCH/DELETE /notes/{id}`, `POST /notes/{id}/restore`, `GET /notes/{id}/events`, `GET /notes/export.md` | notebook |
 
 The `result` payload contains `answer_text`, `citations` (paper/web, title, arXiv id, section,
 pages, URL), `evidence` (all passages given to the generator, with grade, similarity and whether
@@ -220,8 +235,8 @@ The default suite runs the real LangGraph graph over a real FAISS index with a d
 hashing embedder, a fake LLM at the LangChain boundary and a fake Tavily client; PDFs are generated
 with PyMuPDF. It covers parsing (columns, headers, hyphenation, run-in headings, malformed and
 encrypted files), chunking, index consistency and corruption detection, routing and loop
-termination, failure paths, citation validation, the API/SSE contract and the Streamlit app
-(`streamlit.testing`).
+termination, failure paths, citation validation, the API/SSE contract, chat sessions, follow-up
+condensing, note recall and the notes agent's tool limits.
 
 ## Evaluation
 
@@ -289,6 +304,27 @@ recall 1.0, other-paper passages accepted 0.04, unanswerable questions with any 
 
 Mean seconds per question: grader 47.1, verifier 13.5, generator 11.3, rewriter 4.0, retrieval 0.7.
 
+**Notes-agent evaluation** (local LLM, ~10 min; `--reuse-answers` skips the pipeline on reruns):
+
+```bash
+python -m src.evaluation.notes_eval [--reuse-answers] [--approach both|A|B]   # writes reports/notes_eval.md
+```
+
+Six scripted chats (21 turns, `src/evaluation/notes_sessions.jsonl`) are played on a fresh notebook
+by the tool-using notes agent (B: `search_notes`, `create_note`, `update_note`, `skip`, at most 3
+calls) and by a single structured call (A). Both decide on the same answers. Latest run, qwen3.5:9b:
+
+| | decision acc. | on turns citing the gold paper | notes | memory recall@3 | rewrite hit@5 | s/turn |
+|---|---|---|---|---|---|---|
+| A: single call | 0.33 | 0.38 | 8 | 0.00 | 0.67 | 10.5 |
+| B: tool agent | 0.29 | 0.38 | 4 | 0.20 | 0.67 | 10.0 |
+
+Neither approach is reliable yet with a 9B model. B is cautious: 10 of its 15 misses are skips
+where a note was expected. A over-creates (it never updates) and fails more turns outright. Both
+average 0.24 rejected tool calls per turn (length and reason limits). Note recall (key facts
+found in notes by 5-gram overlap) is 0 for both, which says more about the strict metric than the
+notes. Results are from one run.
+
 **LLM-judged answer evaluation** (uses the configured LLM as generator and judge): `src/evaluation/run_eval.py`,
 `graph_naive.py` (naive-RAG baseline using the same index and `top_k`) and
 `ragas_only_evaluation.py` (RAGAS faithfulness / answer relevancy / context precision over the
@@ -309,7 +345,8 @@ src/
   api/server.py           FastAPI app + SSE
   evaluation/             e2e_eval + golden.jsonl (end to end), retrieval_benchmark, grader_benchmark,
                           run_eval / graph_naive / ragas (legacy, LLM-judged)
-ui/app.py                 Streamlit UI
+  notebook/               SQLite store (chats, notes, note history), recall, condense, notes_agent
+web/                      Next.js UI (app/, components/, components/rings/, lib/, tests/)
 tests/                    hermetic suite (+ opt-in network/LLM tests)
 reports/                  benchmark results
 docs/AUDIT.md             audit findings and their status
