@@ -124,6 +124,7 @@ def _build(temperature: float) -> Any:
             base_url=base_url(settings),
             temperature=temperature,
             num_ctx=settings.llm_num_ctx,
+            reasoning=settings.llm_think,  # True/False = Ollama `think`; the trace goes to additional_kwargs
             client_kwargs={"timeout": settings.llm_timeout_s},
         )
     elif provider == "openai":

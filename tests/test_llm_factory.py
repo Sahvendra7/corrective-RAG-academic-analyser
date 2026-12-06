@@ -73,6 +73,7 @@ def test_ollama_client_is_built(fake_server, settings_env):
     llm = llm_factory.get_llm()
     assert type(llm).__name__ == "ChatOllama"
     assert llm.num_ctx == get_settings().llm_num_ctx
+    assert llm.reasoning is False  # thinking off by default
 
 
 def test_openai_compatible_server(fake_server, settings_env):

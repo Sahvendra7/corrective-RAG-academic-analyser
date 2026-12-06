@@ -75,6 +75,9 @@ class Settings(BaseSettings):
     llm_model: str = "qwen2.5:7b"
     llm_base_url: str | None = None  # None = provider default (see llm_factory.DEFAULT_BASE_URLS)
     llm_num_ctx: int = Field(8192, ge=2048)  # Ollama context window; its 2048 default truncates evidence
+    # Ollama "thinking" (qwen3, qwen3.5, deepseek-r1…): off by default. Thinking multiplies
+    # latency per call and did not improve grading in our tests. None = the model's own default.
+    llm_think: bool | None = False
     llm_temperature: float = Field(0.0, ge=0.0, le=2.0)  # grader, rewriter, verifier
     generator_temperature: float = Field(0.2, ge=0.0, le=2.0)
     llm_timeout_s: float = Field(60.0, gt=0)

@@ -157,6 +157,7 @@ All settings live in `src/config.py` and are read from the environment or `.env`
 | `CRAG_LLM_MODEL` | `qwen2.5:7b` | model name as the server knows it |
 | `CRAG_LLM_BASE_URL` | provider default | `http://localhost:11434` (Ollama), `http://localhost:1234/v1` (openai) |
 | `CRAG_LLM_NUM_CTX` | 8192 | Ollama context window (its 2048 default would truncate the evidence) |
+| `CRAG_LLM_THINK` | false | Ollama "thinking" for qwen3 / qwen3.5 / deepseek-r1 (much slower per call); unset = model default |
 | `CRAG_LLM_API_KEY` | – | only if your OpenAI-compatible server requires one |
 | `GEMINI_API_KEY` | – | only for `CRAG_LLM_PROVIDER=gemini` |
 | `TAVILY_API_KEY` | – | enables the web-search fallback |
