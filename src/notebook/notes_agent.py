@@ -129,10 +129,7 @@ def _make_tools(db, ctx: NoteContext, index, out: dict) -> dict[str, StructuredT
     allowed = {c["arxiv_id"] for c in ctx.citations}
 
     def search_notes(query: str) -> str:
-        if index is not None:
-            notes = [n for n, _ in index.search(query, k=5)]
-        else:
-            notes = db.list_notes(q=query)[:5]
+        notes = [n for n, _ in index.search(query, k=5)]
         return "\n".join(f"{n['id']} | {n['title']} | {n['body'][:200]}" for n in notes) or "no matching notes"
 
     def create_note(title: str, body: str, paper_ids: list[str], reason: str) -> str:
@@ -178,10 +175,13 @@ def _make_tools(db, ctx: NoteContext, index, out: dict) -> dict[str, StructuredT
 
 def _prompt(ctx: NoteContext) -> list:
     sources = "\n".join(f"- {c['arxiv_id']}: {c['title']}" for c in ctx.citations)
-    similar = "\n".join(f"- {s['id']} | {s['title']} | {s['body'][:200]}" for s in ctx.similar) or "(none)"
+    similar = "\n".join(
+        f"- {s['id']} | {s['title']} | {s['body'][:200]}" + (" (edited by user)" if s["user_edited"] else "")
+        for s in ctx.similar
+    ) or "(none)"
     human = (
         f"Question: {ctx.question}\n\nAnswer:\n{ctx.answer}\n\nCited papers:\n{sources}\n\n"
-        f"Similar notes (do not update ones marked edited):\n{similar}"
+        f"Similar notes (do not update ones marked \"edited by user\"):\n{similar}"
     )
     return [SystemMessage(content=SYSTEM_PROMPT), HumanMessage(content=human)]
 
@@ -225,6 +225,7 @@ def _run_graph(tools: dict[str, StructuredTool], out: dict, ctx: NoteContext, ll
         done = "decision" in out
         if not done and n >= MAX_TOOL_CALLS:
             out["failed"], done = "call_cap", True
+        out["calls"], out["bad"] = n, bad  # survive a later model exception
         return {"messages": messages, "tool_calls": n, "invalid": bad, "done": done}
 
     g = StateGraph(_State)
@@ -247,7 +248,7 @@ def _finish(db, ctx: NoteContext, d: NoteDecision) -> NoteDecision:
     return d
 
 
-def _decide(db, ctx, llm, index, runner: Callable[..., tuple[dict, int, int]]) -> NoteDecision:
+def _decide(db, ctx, index, llm, runner: Callable[..., tuple[dict, int, int]]) -> NoteDecision:
     if not ctx.citations:
         return _finish(db, ctx, NoteDecision("skip", "nothing to note", None, 0, 0))
     out: dict = {}
@@ -262,7 +263,7 @@ def _decide(db, ctx, llm, index, runner: Callable[..., tuple[dict, int, int]]) -
     except Exception as exc:
         logger.exception("notes agent failed for %s", ctx.message_id)
         if "decision" not in out:
-            return _finish(db, ctx, NoteDecision("failed", f"{type(exc).__name__}: {exc}"[:200], None, calls, bad, "model_error"))
+            return _finish(db, ctx, NoteDecision("failed", f"{type(exc).__name__}: {exc}"[:200], None, out.get("calls", calls), out.get("bad", bad), "model_error"))
     if "decision" in out:
         action, reason, note_id = out["decision"]
         return _finish(db, ctx, NoteDecision(action, reason, note_id, calls, bad))
@@ -270,15 +271,15 @@ def _decide(db, ctx, llm, index, runner: Callable[..., tuple[dict, int, int]]) -
     return _finish(db, ctx, NoteDecision("failed", label.replace("_", " "), None, calls, bad, label))
 
 
-def run_notes_agent(db, ctx: NoteContext, llm=None, index=None) -> NoteDecision:
+def run_notes_agent(db, ctx: NoteContext, index, llm=None) -> NoteDecision:
     def runner(tools, out, ctx, llm):
         final = _run_graph(tools, out, ctx, llm)
         return final["tool_calls"], final["invalid"]
 
-    return _decide(db, ctx, llm, index, runner)
+    return _decide(db, ctx, index, llm, runner)
 
 
-def run_single_call(db, ctx: NoteContext, llm=None, index=None) -> NoteDecision:
+def run_single_call(db, ctx: NoteContext, index, llm=None) -> NoteDecision:
     """Approach A baseline: one structured-output call, then the same validators."""
 
     def runner(tools, out, ctx, llm):
@@ -296,4 +297,4 @@ def run_single_call(db, ctx: NoteContext, llm=None, index=None) -> NoteDecision:
             return 1, 1
         return 1, 0
 
-    return _decide(db, ctx, llm, index, runner)
+    return _decide(db, ctx, index, llm, runner)
