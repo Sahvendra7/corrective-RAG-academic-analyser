@@ -102,10 +102,15 @@ def settings_env(monkeypatch, tmp_path):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("CRAG_EMBEDDING_MODEL", "hashing")
     monkeypatch.setenv("CRAG_INDEX_DIR", str(tmp_path / "index"))
+    # No local LLM server in tests: point at a closed port so the probe fails fast.
+    monkeypatch.setenv("CRAG_LLM_PROVIDER", "ollama")
+    monkeypatch.setenv("CRAG_LLM_BASE_URL", "http://127.0.0.1:9")
     monkeypatch.chdir(tmp_path)  # keep a developer's .env out of the test
     config.get_settings.cache_clear()
+    llm_factory.reset_llms()
     yield monkeypatch
     config.get_settings.cache_clear()
+    llm_factory.reset_llms()
 
 
 @pytest.fixture

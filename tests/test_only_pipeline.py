@@ -14,7 +14,7 @@ from pathlib import Path
 import sys
 import pytest
 
-pytestmark = pytest.mark.llm  # needs GEMINI_API_KEY; run with `pytest -m llm`
+pytestmark = pytest.mark.llm  # needs the configured LLM (local Ollama by default); `pytest -m llm`
 
 # Allow imports from project root
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -32,17 +32,12 @@ load_dotenv()
 
 import src.config as config
 
-# Map the Gemini key for LangChain just like in the main test script
-gemini_api_key = os.getenv("GEMINI_API_KEY")
-if gemini_api_key:
-    os.environ["GOOGLE_API_KEY"] = gemini_api_key
-
+from src.pipeline import llm_factory
 from src.pipeline.graph import run_query
 
 def test_single_query(query: str):
-    gemini_api_key = os.getenv("GEMINI_API_KEY")
-    if not gemini_api_key or gemini_api_key == "your_key_here":
-        pytest.skip("GEMINI_API_KEY not set. Skipping pipeline test.")
+    if problem := llm_factory.status():
+        pytest.skip(f"LLM unavailable: {problem}")
 
     print(f"\n{'='*70}")
     print(f"  Testing CRAG Pipeline: Single Query Execution")

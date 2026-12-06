@@ -21,9 +21,8 @@ from ragas.metrics import faithfulness, AnswerRelevancy, context_precision
 from ragas.llms import LangchainLLMWrapper
 from ragas.embeddings import LangchainEmbeddingsWrapper
 
-# Project's original imports
-from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_community.embeddings import HuggingFaceEmbeddings
+from src.pipeline import llm_factory
 
 load_dotenv()
 
@@ -35,9 +34,9 @@ class GlobalRequestCounter(BaseCallbackHandler):
     def on_llm_start(self, serialized, prompts, **kwargs):
         self.count += 1
 
-def evaluate_existing_csv(mode="naive", run_only_index=None):
-    # 1. Path to your generated CSV file
-    csv_path = config.PROCESSED_DIR / f"evaluation_results_{mode}_gemini-3-1-flash-lite.csv"
+def evaluate_existing_csv(mode="naive", run_only_index=None, model=None):
+    # 1. Path to your generated CSV file (written by evaluation.py for the same model)
+    csv_path = config.results_csv_path(mode, model)
     
     if not os.path.exists(csv_path):
         print(f"[ERROR] Could not find the CSV file at {csv_path}")
@@ -72,7 +71,12 @@ def evaluate_existing_csv(mode="naive", run_only_index=None):
     dataset = Dataset.from_dict(data_dict)
 
     # 3. Initialize model settings
-    ragas_model_name = "gemini-3.1-flash-lite"
+    settings = config.get_settings()
+    ragas_model_name = settings.llm_model
+    if problem := llm_factory.status():
+        print(f"[ERROR] LLM unavailable: {problem}")
+        return
+    hosted = settings.llm_provider == "gemini"  # only the hosted API needs rate-limit pacing
     safe_answer_relevancy = AnswerRelevancy(strictness=1)
     
     global_counter = GlobalRequestCounter()
@@ -86,7 +90,7 @@ def evaluate_existing_csv(mode="naive", run_only_index=None):
     context_precision._get_row_attributes = types.MethodType(custom_get_row_attributes, context_precision)
 
     # 4. Compute Scores Safely (Paced to respect rate limits, with incremental saving and 429 prevention)
-    print(f"[4/4] Launching RAGAS evaluation suite... Pacing for 15 RPM limit.")
+    print(f"[4/4] Launching RAGAS evaluation suite with judge {settings.llm_provider}/{ragas_model_name}...")
     print("="*60)
     
     for i in range(len(dataset)):
@@ -132,13 +136,9 @@ def evaluate_existing_csv(mode="naive", run_only_index=None):
             asyncio.set_event_loop(loop)
 
             # Re-initialize judge and embeddings on the active event loop
-            eval_llm = ChatGoogleGenerativeAI(
-                model=ragas_model_name,
-                temperature=0.0,
-                google_api_key=os.environ["GEMINI_API_KEY"],
-                callbacks=[global_counter],
-                max_retries=0  # Prevent LangChain from retrying quota errors multiple times
-            )
+            llm_factory.reset_llms()
+            eval_llm = llm_factory.get_llm()
+            eval_llm.callbacks = [global_counter]
             
             eval_embeddings = HuggingFaceEmbeddings(model_name="sentence-transformers/all-MiniLM-L6-v2")
 
@@ -167,7 +167,7 @@ def evaluate_existing_csv(mode="naive", run_only_index=None):
             # Write immediately to disk
             df.to_csv(csv_path, index=False)
             print(f"  [OK] Saved results for Question {i+1} to CSV.")
-            print(f"  [HTTP] Cumulative Gemini API Requests so far: {global_counter.count}")
+            print(f"  [HTTP] Cumulative LLM requests so far: {global_counter.count}")
             
             # If we did a single-row dry run, stop here
             if run_only_index is not None:
@@ -179,8 +179,8 @@ def evaluate_existing_csv(mode="naive", run_only_index=None):
             is_quota_error = any(kw in err_str for kw in ["429", "resourceexhausted", "quota", "rate limit"])
             
             if is_quota_error:
-                print(f"\n[QUOTA EXCEEDED] Hit Gemini API rate limit / quota error at Question {i+1}: {e}")
-                print(f"Cumulative Gemini API Requests before stopping: {global_counter.count}")
+                print(f"\n[QUOTA EXCEEDED] Hit API rate limit / quota error at Question {i+1}: {e}")
+                print(f"Cumulative LLM requests before stopping: {global_counter.count}")
                 print("Stopping evaluation loop immediately to preserve remaining quota and avoid API spam.")
                 break
             else:
@@ -195,11 +195,11 @@ def evaluate_existing_csv(mode="naive", run_only_index=None):
                 df.to_csv(csv_path, index=False)
                 
         # ⏳ Safe 15-Second Delay between rows
-        if i < len(dataset) - 1:
+        if hosted and i < len(dataset) - 1:
             time.sleep(15)
 
     print("\n" + "="*60)
     print(f"[FINISHED] Evaluation pass for mode='{mode}' finished or stopped. Results saved inside: {csv_path}\n")
 
 if __name__ == "__main__":
-    evaluate_existing_csv(mode="crag")
+    evaluate_existing_csv(mode="crag")

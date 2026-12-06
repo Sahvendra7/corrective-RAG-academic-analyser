@@ -2,7 +2,7 @@
 End-to-end integration on a real paper (opt-in).
 
     pytest -m network tests/test_pipeline.py     # arXiv download + real embedding model
-    pytest -m llm tests/test_pipeline.py         # additionally calls Gemini (needs GEMINI_API_KEY)
+    pytest -m llm tests/test_pipeline.py         # additionally calls the configured LLM (local Ollama by default)
 
 Everything is written under pytest's ``tmp_path``. The v0.1 version of this
 file wrote into ``data/processed`` (overwriting tracked files) and returned
@@ -62,9 +62,11 @@ def test_real_retrieval_finds_the_evaluator(crag_index):
 
 @pytest.mark.network
 @pytest.mark.llm
-def test_full_pipeline_with_gemini(crag_index, monkeypatch):
-    if not os.getenv("GEMINI_API_KEY"):
-        pytest.skip("GEMINI_API_KEY not set")
+def test_full_pipeline_with_llm(crag_index, monkeypatch):
+    from src.pipeline import llm_factory
+
+    if problem := llm_factory.status():
+        pytest.skip(f"LLM unavailable: {problem}")
     from src.pipeline.graph import run_query
     from src.pipeline.nodes.retriever import set_store
 

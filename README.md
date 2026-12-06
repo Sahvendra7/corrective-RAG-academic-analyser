@@ -1,7 +1,8 @@
 # 📚 Corrective RAG (CRAG) Academic Analyzer
 
 Question answering over a corpus of arXiv papers with **cited, page-level evidence**, built with
-LangGraph, FAISS, sentence-transformers, Google Gemini and FastAPI, with a Streamlit UI.
+LangGraph, FAISS, sentence-transformers, a **local LLM** (Ollama by default) and FastAPI, with a
+Streamlit UI. No paid LLM API is needed.
 
 It implements the corrective loop of [CRAG (Yan et al., 2024)](https://arxiv.org/abs/2401.15884):
 retrieved passages are graded, the query is rewritten when retrieval is ambiguous, and a Tavily web
@@ -52,8 +53,8 @@ question ─► retriever ─► grader (1 batched LLM call)
 
 ## Getting started
 
-Prerequisites: Python **3.10–3.12** (NumPy < 2 has no wheels for 3.13), a
-[Gemini API key](https://aistudio.google.com/app/apikey), optionally a [Tavily](https://tavily.com) key.
+Prerequisites: Python **3.10–3.12** (NumPy < 2 has no wheels for 3.13), a local LLM server
+(see below), optionally a [Tavily](https://tavily.com) key.
 
 ```bash
 git clone https://github.com/Sahvendra7/corrective-RAG-academic-analyser.git
@@ -64,8 +65,34 @@ python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\
 pip install torch --index-url https://download.pytorch.org/whl/cpu
 
 pip install -e ".[test]"
-cp .env.example .env        # then put your keys in .env
+cp .env.example .env        # then adjust .env (LLM provider/model, optional Tavily key)
 ```
+
+### Local LLM
+
+The pipeline needs a chat model that can follow a JSON schema (grading and grounding checks use
+structured output). By default it talks to [Ollama](https://ollama.com):
+
+```bash
+ollama pull qwen2.5:7b      # default model (~4.7 GB); any Ollama chat model works
+ollama serve                # if the Ollama app is not already running (http://localhost:11434)
+```
+
+Pick another model with `CRAG_LLM_MODEL` (e.g. `llama3.1:8b`, `qwen2.5:14b` for better grading,
+`qwen2.5:3b` / `llama3.2:3b` on small machines). 7B+ instruction-tuned models follow the grader's
+schema reliably; smaller ones work but grade less accurately.
+
+Any **OpenAI-compatible** local server works too (LM Studio, llama.cpp `llama-server`, vLLM):
+
+```bash
+CRAG_LLM_PROVIDER=openai
+CRAG_LLM_BASE_URL=http://localhost:1234/v1   # LM Studio default; llama.cpp: http://localhost:8080/v1
+CRAG_LLM_MODEL=<model id the server reports at /v1/models>
+```
+
+Structured output uses `response_format=json_schema`, which all three servers enforce. The hosted
+Gemini model is still available with `CRAG_LLM_PROVIDER=gemini`, `GEMINI_API_KEY` and
+`pip install -e ".[gemini]"`.
 
 ## Building the index
 
@@ -104,7 +131,7 @@ streamlit run ui/app.py                      # UI at http://localhost:8501 (CRAG
 | Endpoint | Purpose |
 |---|---|
 | `GET /health` | liveness |
-| `GET /ready` | 200 when the index is loaded and `GEMINI_API_KEY` is set, else 503 with the reason |
+| `GET /ready` | 200 when the index is loaded and the LLM server is reachable with the model available, else 503 with the reason (`llm.problem`) |
 | `GET /papers` | indexed papers (used by the UI's paper filter) |
 | `POST /chat` | `{"query", "paper_ids"?, "allow_web_search"?}` → JSON result |
 | `POST /chat/stream` | same input; SSE `node_update`* → `result` → `done` (or `error` → `done`); `: keepalive` comments every 15 s |
@@ -126,10 +153,14 @@ All settings live in `src/config.py` and are read from the environment or `.env`
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `GEMINI_API_KEY` | – | required for grading, generation and grounding checks |
+| `CRAG_LLM_PROVIDER` | `ollama` | `ollama`, `openai` (any OpenAI-compatible local server) or `gemini` (hosted) |
+| `CRAG_LLM_MODEL` | `qwen2.5:7b` | model name as the server knows it |
+| `CRAG_LLM_BASE_URL` | provider default | `http://localhost:11434` (Ollama), `http://localhost:1234/v1` (openai) |
+| `CRAG_LLM_NUM_CTX` | 8192 | Ollama context window (its 2048 default would truncate the evidence) |
+| `CRAG_LLM_API_KEY` | – | only if your OpenAI-compatible server requires one |
+| `GEMINI_API_KEY` | – | only for `CRAG_LLM_PROVIDER=gemini` |
 | `TAVILY_API_KEY` | – | enables the web-search fallback |
-| `CRAG_LLM_MODEL` | `gemini-3.1-flash-lite` | Gemini model |
-| `CRAG_LLM_TIMEOUT_S` / `CRAG_LLM_MAX_RETRIES` | 60 / 2 | per-call timeout and retries on transient errors |
+| `CRAG_LLM_TIMEOUT_S` / `CRAG_LLM_MAX_RETRIES` | 60 / 2 | per-call timeout and retries on transient errors (raise the timeout for large models on CPU) |
 | `CRAG_EMBEDDING_MODEL` | `sentence-transformers/all-MiniLM-L6-v2` | `hashing` = offline test embedder |
 | `CRAG_CHUNK_MAX_WORDS` / `_OVERLAP_WORDS` / `_MIN_WORDS` | 170 / 30 / 25 | chunk sizing (fits MiniLM's 256-token window) |
 | `CRAG_INDEX_REFERENCES` | false | index bibliography sections |
@@ -153,7 +184,7 @@ Queries are logged at INFO level (truncated). LangSmith tracing is off unless yo
 ```bash
 pytest                                  # hermetic: no network, keys or model downloads (~10 s)
 pytest -m network tests/test_pipeline.py  # downloads the CRAG paper + MiniLM; real parse → index → search
-pytest -m llm                           # tests that call Gemini (need GEMINI_API_KEY)
+pytest -m llm                           # tests that call the configured LLM (skipped if it is not running)
 ```
 
 The default suite runs the real LangGraph graph over a real FAISS index with a deterministic
@@ -188,11 +219,12 @@ Summary (51 questions, same embedding model, no LLM):
 The questions were generated by an LLM from v0.1 chunks and are single-paper and extractive, so
 these numbers measure retrieval of a known span, not answer quality; see `docs/AUDIT.md`.
 
-**LLM-judged answer evaluation** (needs `GEMINI_API_KEY`): `src/evaluation/run_eval.py`,
+**LLM-judged answer evaluation** (uses the configured LLM as generator and judge): `src/evaluation/run_eval.py`,
 `graph_naive.py` (naive-RAG baseline using the same index and `top_k`) and
 `ragas_only_evaluation.py` (RAGAS faithfulness / answer relevancy / context precision over the
-saved CSVs). The CSVs in `data/processed/` were produced by the v0.1 pipeline; they have not been
-regenerated for the current pipeline.
+saved CSVs). Result files are named after the model (`evaluation_results_<mode>_<model>.csv`). The
+`*_gemini-3-1-flash-lite.csv` files in `data/processed/` were produced by the v0.1 pipeline with
+Gemini; they have not been regenerated for the current pipeline or a local model.
 
 ## Project layout
 
@@ -231,8 +263,8 @@ data/processed/           metadata.json, v0.1 texts/chunks, eval set (data/raw, 
   start several workers.
 * On client disconnect or timeout the stream stops and no further pipeline step starts, but an LLM
   call already in flight completes in its worker thread.
-* Grading, generation and verification quality with the current prompts has **not** been re-measured
-  with Gemini in this revision (no API key was available); see `docs/AUDIT.md`.
+* Grading, generation and verification quality with the current prompts has **not** been measured
+  with a local model yet; it depends heavily on the model you choose. See `docs/AUDIT.md`.
 
 ## Troubleshooting
 
@@ -240,7 +272,9 @@ data/processed/           metadata.json, v0.1 texts/chunks, eval set (data/raw, 
 |---|---|
 | `/ready` → `index not built`, UI warning | build the index (see above) |
 | `IndexConsistencyError` on startup | the index files disagree or were built with another embedding model: rebuild |
-| Answer says the language model is not configured | set `GEMINI_API_KEY` in `.env` and restart |
+| Answer says the language model is not available | `/ready` shows why in `llm.problem`: start the server (`ollama serve`), `ollama pull <model>`, or fix `CRAG_LLM_BASE_URL` |
+| Answers are slow or time out | use a smaller model, a GPU, or raise `CRAG_LLM_TIMEOUT_S` / `CRAG_REQUEST_TIMEOUT_S` |
+| "Relevance grading failed" warnings | the model is not following the JSON schema: use a larger instruction-tuned model |
 | "Web search fallback is unavailable" warning | set `TAVILY_API_KEY`, or ignore (answers use the papers only) |
 | `pip install` fails building NumPy | use Python 3.10–3.12 |
 | 503 "Server busy" | raise `CRAG_MAX_CONCURRENT_REQUESTS` or retry |

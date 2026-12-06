@@ -210,10 +210,13 @@ def create_app(graph: Any = None) -> FastAPI:
             index = (await run_in_threadpool(get_store)).stats()
         except Exception:
             index = {"ready": False}
+        llm_problem = await run_in_threadpool(llm_factory.status)  # probes the local LLM server
+        settings = get_settings()
         body = {
-            "ready": bool(index.get("ready")) and llm_factory.is_configured(),
+            "ready": bool(index.get("ready")) and llm_problem is None,
             "index": index,
-            "llm_configured": llm_factory.is_configured(),
+            "llm_configured": llm_problem is None,
+            "llm": {"provider": settings.llm_provider, "model": settings.llm_model, "problem": llm_problem},
             "web_search_configured": bool(get_settings().web_search_enabled and get_settings().tavily_key()),
         }
         return JSONResponse(body, status_code=200 if body["ready"] else 503)

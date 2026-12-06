@@ -1,14 +1,11 @@
-import os
 import json
 import random
 import time
 from pathlib import Path
 from pydantic import BaseModel, Field
-from google import genai
-from google.genai import types, errors
-
 from dotenv import load_dotenv
 import src.config as config
+from src.pipeline import llm_factory
 
 load_dotenv()
 
@@ -24,11 +21,12 @@ class EvalDataset(BaseModel):
 
 # ── 2. Main Generation Logic ──────────────────────────────────────────────────
 def generate_dataset(num_questions_target: int = 50):
-    if not os.environ.get("GEMINI_API_KEY"):
-        print("[ERROR] Please set your GEMINI_API_KEY environment variable.")
+    if problem := llm_factory.status():
+        print(f"[ERROR] LLM unavailable: {problem}")
         return
 
-    client = genai.Client()
+    generator = llm_factory.get_generator_llm().with_structured_output(EvalDataset)
+    hosted = config.get_settings().llm_provider == "gemini"  # only the hosted API needs pacing
     chunks_dir = config.CHUNK_DIR
     output_path = config.PROCESSED_DIR / "eval_dataset.json"
     
@@ -63,7 +61,7 @@ def generate_dataset(num_questions_target: int = 50):
             break
             
         if consecutive_failures >= 3:
-            print("\n API is consistently blocking us. Pausing execution. Run the script again later to resume.")
+            print("\n The LLM keeps failing. Pausing execution. Run the script again later to resume.")
             break
 
         arxiv_id = file_path.stem.replace("_chunks", "")
@@ -101,19 +99,12 @@ def generate_dataset(num_questions_target: int = 50):
                 \"\"\"
                 """
                 
-                response = client.models.generate_content(
-                    model="gemini-2.5-flash",
-                    contents=prompt,
-                    config=types.GenerateContentConfig(
-                        response_mime_type="application/json",
-                        response_schema=EvalDataset,
-                        temperature=0.2
-                    ),
-                )
-                
-                batch_data = json.loads(response.text)
-                
-                for item in batch_data.get("items", []):
+                batch = generator.invoke(prompt)
+                if batch is None:
+                    raise ValueError("model returned no structured output")
+
+                for item in batch.items:
+                    item = item.model_dump()
                     item["arxiv_id"] = arxiv_id
                     all_generated_items.append(item)
                 
@@ -124,18 +115,16 @@ def generate_dataset(num_questions_target: int = 50):
                 
                 success = True
                 consecutive_failures = 0 # Reset failure count
-                print(f" Saved! Current total: {len(all_generated_items)}/{num_questions_target}. Sleeping 10s...")
-                time.sleep(10)
+                print(f" Saved! Current total: {len(all_generated_items)}/{num_questions_target}.")
+                if hosted:
+                    time.sleep(10)
 
-            except errors.ClientError as e:
-                if e.code == 429:
-                    print(f" Rate limit hit. Cooling down for 60 seconds...")
+            except Exception as e:
+                if "429" in str(e) or "rate limit" in str(e).lower():
+                    print(" Rate limit hit. Cooling down for 60 seconds...")
                     time.sleep(60)
                     retries += 1
-                else:
-                    print(f"[WARNING] API Error: {e.message}")
-                    break
-            except Exception as e:
+                    continue
                 print(f"[WARNING] Unhandled error: {e}")
                 break
                 

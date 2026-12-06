@@ -19,27 +19,31 @@ from src.pipeline.graph import run_query as run_crag_query
 from src.evaluation.graph_naive import run_naive_query
 
 # =====================================================================
-#  [CONTROL PANEL] PACING FOR GEMINI FLASH-LITE FREE TIER
+#  [CONTROL PANEL]
 # =====================================================================
 NUM_QUESTIONS  = 50     # Set to None to run all questions
 VERIFY_CSV     = False  # Set to True to skip pipeline and verify CSV generation only
-REQUEST_DELAY  = 10     # 60s window safely buffers the 15 RPM API rule
+# A local LLM has no rate limit; the hosted Gemini free tier needs ~15 RPM pacing.
+REQUEST_DELAY  = 10 if config.get_settings().llm_provider == "gemini" else 0
 # =====================================================================
 
-def run_evaluation(mode="crag", judge_model="gemini-3.1-flash-lite"):
+def run_evaluation(mode="crag", judge_model=None):
     """
     Runs pipeline for a specified mode: 'crag' or 'naive'.
-    Processes pipeline loops entirely through Gemini 3.1 Flash-Lite.
+    Uses the LLM configured in src.config (local Ollama by default); ``judge_model``
+    only labels the output file and defaults to that model's name.
     Supports secure incremental auto-resume checkpoints without overwriting data.
     """
+    judge_model = judge_model or config.get_settings().llm_model
     print(f"\n[START] KICKING OFF GENERATION RUN: Mode = {mode.upper()} | Model = {judge_model.upper()}\n" + "="*50)
 
     if VERIFY_CSV:
         print("[WARNING] [VERIFY_CSV MODE] Pipeline will be skipped. Dummy data will be used to verify CSV generation.\n")
 
-    if not os.environ.get("GEMINI_API_KEY"):
-        print("[ERROR] GEMINI_API_KEY is missing from your .env file!")
-        print("Grab a free key from https://aistudio.google.com/")
+    from src.pipeline import llm_factory
+
+    if problem := llm_factory.status():
+        print(f"[ERROR] LLM unavailable: {problem}")
         return
 
     # Enable LangSmith Tracing mapped out dynamically
@@ -47,12 +51,9 @@ def run_evaluation(mode="crag", judge_model="gemini-3.1-flash-lite"):
     os.environ["LANGCHAIN_PROJECT"] = f"CRAG_Gen_{mode.upper()}_{judge_model.replace(':', '-')}"
 
     dataset_path = config.PROCESSED_DIR / "eval_dataset.json"
-    safe_file_name = judge_model.replace(":", "-").replace(".", "-")
-
+    output_path = config.results_csv_path(mode, judge_model)
     if VERIFY_CSV:
-        output_path = config.PROCESSED_DIR / f"evaluation_results_{mode}_{safe_file_name}_verify.csv"
-    else: 
-        output_path = config.PROCESSED_DIR / f"evaluation_results_{mode}_{safe_file_name}.csv"
+        output_path = output_path.with_name(output_path.stem + "_verify.csv")
 
     with open(dataset_path, "r", encoding="utf-8") as f:
         eval_data = json.load(f)
@@ -98,7 +99,7 @@ def run_evaluation(mode="crag", judge_model="gemini-3.1-flash-lite"):
             print(f"    [OK] Dummy row saved to CSV.")
             continue
 
-        # ── NORMAL PIPELINE ROUTING VIA GEMINI FACTORY ───────────────────────
+        # ── NORMAL PIPELINE ROUTING VIA THE LLM FACTORY ──────────────────────
         try:
             import time
             start_time = time.perf_counter()
@@ -134,16 +135,16 @@ def run_evaluation(mode="crag", judge_model="gemini-3.1-flash-lite"):
 
             print(f"    [OK] Answered and saved! (Source: {row['pipeline_source']} | Retries: {row['retry_count']} | Latency: {total_latency_ms:.1f}ms)")
 
-            # Crucial Sleep Delay to cool down Gemini's free tier RPM limit
-            if i < len(eval_data) - 1:
-                print(f"    ⏳ Cooling down for {REQUEST_DELAY}s to satisfy Gemini API allocations...")
+            # Pacing for hosted rate limits (0 for a local LLM)
+            if REQUEST_DELAY and i < len(eval_data) - 1:
+                print(f"    ⏳ Cooling down for {REQUEST_DELAY}s to respect the API rate limit...")
                 time.sleep(REQUEST_DELAY)
 
         except Exception as e:
             print(f"    [ERROR] Pipeline failed on this question: {e}")
             
             # Still force a cool down even on error to prevent cascading 429 loops
-            if i < len(eval_data) - 1:
+            if REQUEST_DELAY and i < len(eval_data) - 1:
                 time.sleep(REQUEST_DELAY)
             continue
 
@@ -168,4 +169,4 @@ def run_evaluation(mode="crag", judge_model="gemini-3.1-flash-lite"):
 
 
 if __name__ == "__main__":
-    run_evaluation(mode="crag", judge_model="gemini-3.1-flash-lite")
+    run_evaluation(mode="crag")

@@ -175,7 +175,7 @@ def render_sidebar() -> tuple[list[str], bool]:
             if not ready.get("index", {}).get("ready"):
                 reasons.append("index not built")
             if not ready.get("llm_configured"):
-                reasons.append("GEMINI_API_KEY missing")
+                reasons.append((ready.get("llm") or {}).get("problem") or "language model unavailable")
             st.warning("Backend not ready: " + ", ".join(reasons or ["unknown"]))
 
         papers = fetch_papers()

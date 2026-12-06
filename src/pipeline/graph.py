@@ -46,7 +46,10 @@ from src.pipeline.state import GRADE_RELEVANT, CRAGState, create_initial_state
 
 logger = logging.getLogger(__name__)
 
-LLM_NOT_CONFIGURED = "The language model is not configured (set GEMINI_API_KEY); no answer was generated."
+LLM_NOT_CONFIGURED = (
+    "The language model is not available (is the local LLM server running and the model pulled?); "
+    "no answer was generated."
+)
 
 NODE_RETRIEVER = "retriever"
 NODE_GRADER = "grader"

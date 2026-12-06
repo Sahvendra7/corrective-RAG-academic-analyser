@@ -6,8 +6,9 @@ environment variables (prefix ``CRAG_``) or a ``.env`` file, e.g.::
 
     CRAG_TOP_K=8 CRAG_WEB_SEARCH_ENABLED=false uvicorn src.api.server:app
 
-API keys keep their conventional unprefixed names (``GEMINI_API_KEY``,
-``TAVILY_API_KEY``).
+The LLM runs locally by default (Ollama, or any OpenAI-compatible server such
+as LM Studio, llama.cpp or vLLM); see ``llm_provider``. API keys keep their
+conventional unprefixed names (``GEMINI_API_KEY``, ``TAVILY_API_KEY``).
 
 The module-level path constants and legacy names (``TOP_K``, ``CHUNK_SIZE``…)
 are kept for backwards compatibility with scripts written against v0.1.
@@ -17,6 +18,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from dotenv import load_dotenv
 from pydantic import AliasChoices, Field, SecretStr, model_validator
@@ -61,8 +63,18 @@ class Settings(BaseSettings):
         default=None, validation_alias=AliasChoices("TAVILY_API_KEY", "CRAG_TAVILY_API_KEY")
     )
 
+    llm_api_key: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("CRAG_LLM_API_KEY", "LLM_API_KEY")
+    )  # only for an OpenAI-compatible server that requires one
+
     # ── LLM ───────────────────────────────────────────────────────────────────
-    llm_model: str = "gemini-3.1-flash-lite"
+    # "ollama"  local Ollama server (default, http://localhost:11434)
+    # "openai"  any OpenAI-compatible local server: LM Studio, llama.cpp, vLLM…
+    # "gemini"  hosted Google Gemini (needs GEMINI_API_KEY; optional dependency)
+    llm_provider: Literal["ollama", "openai", "gemini"] = "ollama"
+    llm_model: str = "qwen2.5:7b"
+    llm_base_url: str | None = None  # None = provider default (see llm_factory.DEFAULT_BASE_URLS)
+    llm_num_ctx: int = Field(8192, ge=2048)  # Ollama context window; its 2048 default truncates evidence
     llm_temperature: float = Field(0.0, ge=0.0, le=2.0)  # grader, rewriter, verifier
     generator_temperature: float = Field(0.2, ge=0.0, le=2.0)
     llm_timeout_s: float = Field(60.0, gt=0)
@@ -124,6 +136,9 @@ class Settings(BaseSettings):
     def gemini_key(self) -> str | None:
         return self.gemini_api_key.get_secret_value() if self.gemini_api_key else None
 
+    def llm_key(self) -> str | None:
+        return self.llm_api_key.get_secret_value() if self.llm_api_key else None
+
     def tavily_key(self) -> str | None:
         return self.tavily_api_key.get_secret_value() if self.tavily_api_key else None
 
@@ -132,6 +147,12 @@ class Settings(BaseSettings):
 def get_settings() -> Settings:
     """Process-wide settings singleton (call ``get_settings.cache_clear()`` in tests)."""
     return Settings()
+
+
+def results_csv_path(mode: str, model: str | None = None) -> Path:
+    """Answer-evaluation CSV for ``mode`` ("crag"/"naive") and model (default: the configured one)."""
+    slug = (model or get_settings().llm_model).replace(":", "-").replace(".", "-").replace("/", "-")
+    return PROCESSED_DIR / f"evaluation_results_{mode}_{slug}.csv"
 
 
 def setup_dirs() -> None:
@@ -143,7 +164,8 @@ def setup_dirs() -> None:
 # ── Backwards-compatible constants (v0.1 API) ────────────────────────────────
 _defaults = Settings.model_construct()
 EMBEDDING_MODEL = _defaults.embedding_model
-GEMINI_MODEL = _defaults.llm_model
+LLM_MODEL = _defaults.llm_model
+GEMINI_MODEL = LLM_MODEL  # v0.1 name
 TOP_K = _defaults.top_k
 MAX_RETRIES = _defaults.max_rewrites
 CHUNK_SIZE = _defaults.chunk_max_words

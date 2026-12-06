@@ -1,14 +1,12 @@
-import os
 import pytest
 
-pytestmark = pytest.mark.llm  # needs GEMINI_API_KEY; run with `pytest -m llm`
+pytestmark = pytest.mark.llm  # needs the configured LLM (local Ollama by default); `pytest -m llm`
 import asyncio
 from dotenv import load_dotenv
 from datasets import Dataset
 
 from ragas import evaluate
 from ragas.metrics import context_precision
-from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_community.embeddings import HuggingFaceEmbeddings
 from ragas.llms import LangchainLLMWrapper
 from ragas.embeddings import LangchainEmbeddingsWrapper
@@ -16,10 +14,10 @@ from ragas.embeddings import LangchainEmbeddingsWrapper
 load_dotenv()
 
 def test_context_precision_calculation():
-    # Ensure Gemini API key is set
-    gemini_api_key = os.getenv("GEMINI_API_KEY")
-    if not gemini_api_key or gemini_api_key == "your_key_here":
-        pytest.skip("GEMINI_API_KEY environment variable is not set. Skipping context precision test.")
+    from src.pipeline import llm_factory
+
+    if problem := llm_factory.status():
+        pytest.skip(f"LLM unavailable: {problem}")
 
     # Setup the asyncio loop for Ragas under Windows
     try:
@@ -29,11 +27,7 @@ def test_context_precision_calculation():
         pass
 
     # Initialize model wrappers
-    eval_llm = ChatGoogleGenerativeAI(
-        model="gemini-3.1-flash-lite",
-        temperature=0.0,
-        google_api_key=os.environ["GEMINI_API_KEY"]
-    )
+    eval_llm = llm_factory.get_llm()
     eval_embeddings = HuggingFaceEmbeddings(model_name="sentence-transformers/all-MiniLM-L6-v2")
 
     ragas_judge = LangchainLLMWrapper(eval_llm)

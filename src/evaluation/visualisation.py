@@ -46,9 +46,10 @@ plt.rcParams.update({
 
 # ── DATA LOADING & PRE-PROCESSING ─────────────────────────────────────
 
-def load_data():
-    crag_path  = config.PROCESSED_DIR / "evaluation_results_crag_gemini-3-1-flash-lite.csv"
-    naive_path = config.PROCESSED_DIR / "evaluation_results_naive_gemini-3-1-flash-lite.csv"
+def load_data(model=None):
+    # Defaults to the configured LLM; pass e.g. model="gemini-3.1-flash-lite" for the archived run.
+    crag_path  = config.results_csv_path("crag", model)
+    naive_path = config.results_csv_path("naive", model)
 
     if not crag_path.exists() or not naive_path.exists():
         raise FileNotFoundError("[ERROR] Required CSV evaluation result files are missing.")
