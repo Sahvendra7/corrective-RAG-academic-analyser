@@ -188,7 +188,11 @@ embedding + flat FAISS search, CPU) was 10–40 ms in all configurations and var
 * Section classification is keyword-based; unrecognised top-level headings become subsections of
   the previous section. 17% of papers have no detected bibliography, so some reference lists are
   still indexed (bibliography share in the top 5 is 0.071).
-* Dense-only retrieval; lexical/hybrid retrieval and reranking were not evaluated, so not added.
+* ~~Dense-only retrieval; lexical/hybrid retrieval and reranking were not evaluated, so not added.~~
+  **Done 2026-12-06:** hybrid retrieval (bge-small-en-v1.5 + TF-IDF, reciprocal rank fusion) is the default.
+  Retrieval benchmark: paper hit@1 0.745 → 0.843, evidence recall@5 0.504 → 0.651. End to end:
+  gold paper cited 0.75 → 1.00, citation precision 0.73 → 0.96, but 3/6 unanswerable questions
+  answered (was 1/6). A cross-encoder reranker is still not evaluated.
 * Rate limiting and the concurrency cap are per process; a node already running (LLM call) is not
   cancelled on client disconnect/timeout.
 * No OCR for scanned PDFs.

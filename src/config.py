@@ -85,7 +85,7 @@ class Settings(BaseSettings):
 
     # ── Embeddings ────────────────────────────────────────────────────────────
     # "hashing" selects a deterministic offline embedder (tests / CI only).
-    embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
+    embedding_model: str = "BAAI/bge-small-en-v1.5"  # query instruction added in embeddings.QUERY_PREFIXES
     embedding_batch_size: int = Field(64, ge=1)
 
     # ── Chunking ──────────────────────────────────────────────────────────────

@@ -32,7 +32,7 @@ When no usable evidence is found the system says so instead of answering.
 arXiv PDF ─► pdf_parser (reading order, headings, pages, de-hyphenation, header/footer removal)
           ─► sections   (canonical labels: abstract, method, results, references, appendix …)
           ─► chunker    (≤170 words, section-bounded, sentence overlap, page range; bibliography dropped)
-          ─► FAISS      (all-MiniLM-L6-v2, cosine; manifest-validated data/index/)
+          ─► FAISS      (bge-small-en-v1.5, cosine; manifest-validated data/index/) + TF-IDF
 
 question ─► retriever (dense + TF-IDF, fused by RRF) ─► grader (1 batched LLM call)
               relevant ────────────────────────────────► generator ─► grounding check ─► answer
@@ -183,8 +183,8 @@ All settings live in `src/config.py` and are read from the environment or `.env`
 | `GEMINI_API_KEY` | – | only for `CRAG_LLM_PROVIDER=gemini` |
 | `TAVILY_API_KEY` | – | enables the web-search fallback |
 | `CRAG_LLM_TIMEOUT_S` / `CRAG_LLM_MAX_RETRIES` | 120 / 2 | per-call timeout (with Ollama, a hard limit on the whole streamed answer) and retries on transient errors (raise the timeout for large models on CPU) |
-| `CRAG_EMBEDDING_MODEL` | `sentence-transformers/all-MiniLM-L6-v2` | `hashing` = offline test embedder |
-| `CRAG_CHUNK_MAX_WORDS` / `_OVERLAP_WORDS` / `_MIN_WORDS` | 170 / 30 / 25 | chunk sizing (fits MiniLM's 256-token window) |
+| `CRAG_EMBEDDING_MODEL` | `BAAI/bge-small-en-v1.5` | `hashing` = offline test embedder. After changing it, `python -m src.vectorstore.faiss_store --reembed` re-embeds the existing chunks (~5 min for bge-small on an M4) |
+| `CRAG_CHUNK_MAX_WORDS` / `_OVERLAP_WORDS` / `_MIN_WORDS` | 170 / 30 / 25 | chunk sizing (fits a 256-token window, so MiniLM can still be used) |
 | `CRAG_INDEX_REFERENCES` | false | index bibliography sections |
 | `CRAG_CONTEXTUAL_HEADERS` | false | embed "title \| section" with each chunk (did not help on the benchmark) |
 | `CRAG_TOP_K` | 5 | passages retrieved per round |
@@ -207,7 +207,7 @@ Queries are logged at INFO level (truncated). LangSmith tracing is off unless yo
 
 ```bash
 pytest                                  # hermetic: no network, keys or model downloads (~10 s)
-pytest -m network tests/test_pipeline.py  # downloads the CRAG paper + MiniLM; real parse → index → search
+pytest -m network tests/test_pipeline.py  # downloads the CRAG paper + the embedding model; real parse → index → search
 pytest -m llm                           # tests that call the configured LLM (skipped if it is not running)
 ```
 
@@ -257,11 +257,16 @@ python -m src.evaluation.e2e_eval            # 18 golden questions, ~25 min on a
 It runs 12 answerable and 6 unanswerable questions from `src/evaluation/golden.jsonl` through the
 whole pipeline with web search off and scores each run deterministically (metric definitions are
 in the module docstring). Results append to `reports/e2e_<model>.jsonl`, so an interrupted run
-resumes. Baseline, `qwen3.5:9b` on an M4 (16 GB), 2026-12-06:
+resumes. Results, `qwen3.5:9b` on an M4 (16 GB), 2026-12-06:
 
-| Answered (answerable) | Abstained (unanswerable) | Citation precision | Gold paper cited | Flagged by verifier | p50 / p95 s |
-|---|---|---|---|---|---|
-| 12/12 | 5/6 | 0.73 | 0.75 | 5/12 | 75 / 100 |
+| Run | Answered (answerable) | Abstained (unanswerable) | Citation precision | Gold paper cited | Flagged by verifier | p50 / p95 s |
+|---|---|---|---|---|---|---|
+| Baseline | 12/12 | 5/6 | 0.73 | 0.75 | 5/12 | 75 / 100 |
+| + attribution rule (Task 2) | 12/12 | 4/6 | 0.75 | 0.75 | 4/12 | 82 / 178 |
+| + regenerate once from verifier feedback (Task 3) | 12/12 | 4/6 | 0.73 | 0.75 | 2/12 | 74 / 174 |
+| + hybrid search and bge-small (Task 4, current) | 12/12 | 3/6 | **0.96** | **1.00** | 4/12 | 101 / 215 |
+
+Per-run reports are `reports/e2e_qwen3-5-9b_{baseline,task2,task3}.md` and `reports/e2e_qwen3-5-9b.md`.
 
 Mean seconds per question: grader 47.1, verifier 13.5, generator 11.3, rewriter 4.0, retrieval 0.7.
 
@@ -278,7 +283,7 @@ Gemini; they have not been regenerated for the current pipeline or a local model
 src/
   config.py               settings (pydantic-settings) + v0.1 constant aliases
   ingestion/              arxiv_downloader, pdf_parser, sections, chunker
-  vectorstore/            embeddings (MiniLM / hashing), faiss_store (build, load, search)
+  vectorstore/            embeddings (sentence-transformers / hashing), lexical (TF-IDF, RRF), faiss_store (build, load, search)
   pipeline/               state, graph, llm_factory, evidence (prompt delimiting, citations,
                           numeric check), nodes/ (retriever, grader, rewriter, web_search,
                           generator, hallucination)
@@ -301,9 +306,10 @@ data/processed/           metadata.json, v0.1 texts/chunks, eval set (data/raw, 
 * **No OCR.** Scanned/image-only PDFs are rejected; such papers fall back to their `.txt` file if one exists.
 * **De-hyphenation** cannot tell `large-` + `scale` (compound) from `abili-` + `ties`; the hyphen of a
   compound split at its only hyphen is dropped.
-* **Dense retrieval only** (MiniLM, 384-d). Exact identifiers and numbers are matched only as well as
-  the embedding model handles them; hybrid/lexical retrieval was not added because it has not been
-  evaluated here.
+* **No reranker.** Retrieval is bge-small dense search fused with TF-IDF; a cross-encoder reranker
+  was not added because hybrid search already finds a gold paper for all 12 answerable golden questions.
+* **Abstention got harder as retrieval got better.** With hybrid search the grader accepts keyword
+  matches for 3 of the 6 unanswerable golden questions (was 1 of 6); see `reports/e2e_qwen3-5-9b.md`.
 * **Stateless conversations.** Each question is answered independently.
 * **Rate limiting and the concurrency cap are per process**; run behind a shared limiter if you
   start several workers.

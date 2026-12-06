@@ -72,3 +72,28 @@ def test_hybrid_off_is_dense_only(settings_env, tmp_path):
     results = store.search("QM9", top_k=5)
     assert store.lexical is None and [r["chunk_id"] for r in results] == dense_ids
     assert all("rrf_score" not in r for r in results)
+
+
+def test_bge_queries_get_the_instruction_and_documents_do_not():
+    from src.vectorstore.embeddings import QUERY_PREFIXES, SentenceTransformerEmbedder
+
+    seen = []
+
+    class FakeModel:
+        def encode(self, texts, **kwargs):
+            seen.append(list(texts))
+            return np.ones((len(texts), 4), dtype="float32")
+
+        def get_sentence_embedding_dimension(self):
+            return 4
+
+    bge = SentenceTransformerEmbedder("BAAI/bge-small-en-v1.5")
+    bge._model = FakeModel()
+    bge.encode(["a passage"])
+    bge.encode_query(["a question"])
+    assert seen == [["a passage"], [QUERY_PREFIXES["BAAI/bge-small-en-v1.5"] + "a question"]]
+
+    minilm = SentenceTransformerEmbedder("sentence-transformers/all-MiniLM-L6-v2")
+    minilm._model = FakeModel()
+    minilm.encode_query(["q"])
+    assert seen[-1] == ["q"]

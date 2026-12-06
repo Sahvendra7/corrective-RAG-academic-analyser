@@ -27,6 +27,12 @@ logger = logging.getLogger(__name__)
 
 HASHING_MODEL = "hashing"
 
+# Retrieval models trained with an instruction on the query side only; documents are embedded as-is.
+QUERY_PREFIXES = {
+    f"BAAI/bge-{size}-en-v1.5": "Represent this sentence for searching relevant passages: "
+    for size in ("small", "base", "large")
+}
+
 
 class Embedder(Protocol):
     name: str
@@ -36,6 +42,10 @@ class Embedder(Protocol):
 
     def encode(self, texts: list[str], batch_size: int = 64) -> np.ndarray:
         """Return an ``(n, dim)`` float32 array of L2-normalised vectors."""
+        ...
+
+    def encode_query(self, texts: list[str]) -> np.ndarray:
+        """Like ``encode``, for search queries (adds the model's query instruction, if any)."""
         ...
 
 
@@ -70,6 +80,9 @@ class HashingEmbedder:
         if not texts:
             return np.zeros((0, self._dim), dtype="float32")
         return _normalise(np.stack([self._vector(t) for t in texts]))
+
+    def encode_query(self, texts: list[str]) -> np.ndarray:
+        return self.encode(texts)
 
 
 class SentenceTransformerEmbedder:
@@ -110,6 +123,10 @@ class SentenceTransformerEmbedder:
             show_progress_bar=len(texts) > 1000,
         )
         return _normalise(vectors)
+
+    def encode_query(self, texts: list[str]) -> np.ndarray:
+        prefix = QUERY_PREFIXES.get(self.name, "")
+        return self.encode([prefix + t for t in texts])
 
 
 @lru_cache(maxsize=4)

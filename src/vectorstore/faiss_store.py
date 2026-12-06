@@ -281,7 +281,8 @@ class FAISSStore:
             return []
         exclude_ids = exclude_ids or set()
         with self._lock:
-            vector = self.embedder.encode([query])
+            encode = getattr(self.embedder, "encode_query", self.embedder.encode)
+            vector = encode([query])
         fetch = top_k + len(exclude_ids) + 10
         if self.lexical is not None:
             fetch = max(fetch, config.get_settings().hybrid_candidates)
@@ -367,12 +368,21 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Build or inspect the FAISS index")
     ap.add_argument("--build", action="store_true", help="chunk the corpus and rebuild the index")
     ap.add_argument("--text-only", action="store_true", help="ignore PDFs; use legacy .txt files")
+    ap.add_argument(
+        "--reembed", action="store_true",
+        help="re-embed the existing chunks.jsonl with CRAG_EMBEDDING_MODEL (no re-parsing or re-chunking)",
+    )
     ap.add_argument("--out", type=Path, default=None, help="index directory (default: Settings.index_dir)")
     args = ap.parse_args()
 
     settings = config.get_settings()
     out = args.out or settings.index_dir
-    if args.build:
+    if args.reembed:
+        manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+        same = settings.model_copy(update={"contextual_headers": manifest.get("contextual_headers", False)})
+        manifest = build_index(read_jsonl(out / "chunks.jsonl"), out, settings=same)
+        print(json.dumps(manifest, indent=2))
+    elif args.build:
         config.setup_dirs()
         chunks, stats = chunk_corpus(load_metadata(settings.metadata_file), settings, prefer_pdf=not args.text_only)
         logger.info("Chunking: %s", stats)

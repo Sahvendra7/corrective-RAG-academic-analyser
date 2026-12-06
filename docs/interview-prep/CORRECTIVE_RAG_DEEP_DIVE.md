@@ -173,7 +173,7 @@ A typical request is `POST /chat` (or `/chat/stream`) with JSON like:
 | In scope **[VERIFIED]** | Not implemented **[VERIFIED by absence]** |
 |---|---|
 | arXiv corpus ingestion, PDF parsing, section-aware chunking | OCR for scanned PDFs (README) |
-| Dense retrieval (MiniLM + exact FAISS), paper filter | Hybrid/BM25, reranker (`docs/AUDIT.md` §1.6) |
+| Hybrid retrieval (bge-small + exact FAISS, TF-IDF, RRF), paper filter | Cross-encoder reranker |
 | LLM grading, rewrite loop, Tavily fallback, abstention | Knowledge-strip refinement (CRAG paper) |
 | Cited answers, grounding check, trace/warnings | Conversation memory, checkpointing, user accounts/auth |
 | FastAPI + SSE, Streamlit UI | Database, persistent storage beyond `data/index/` files |
