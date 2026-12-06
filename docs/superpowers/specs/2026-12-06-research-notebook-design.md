@@ -1,6 +1,6 @@
 # Research notebook: chat sessions, a note-taking agent and a ring-motion front-end
 
-Status: draft, awaiting the owner's approval. Supersedes the agent part of
+Status: approved by the owner (look and motion approved on v5 of the mockup, 2026-12-07). Supersedes the agent part of
 `2026-12-06-research-agent-design.md` and `2026-12-06-plan-act-agent-design.md`, which the owner found forced;
 those stay for reference. Decisions marked "owner" were made by the owner; everything else is Claude's call.
 
@@ -120,8 +120,9 @@ Tools (every write takes `reason`, at most 20 words, stored in `note_events`):
 Limits: at most 3 tool calls; the run must end with `create_note`, `update_note` or `skip`, otherwise it is
 logged as `failed`. Built as a two-node LangGraph (agent ↔ tools), like the existing pipeline.
 
-Deterministic shortcuts (no LLM call): the answer is the abstain sentence "The indexed papers do not contain
-the answer." or has no citations → `skip` with reason "nothing to note".
+Deterministic shortcut (no LLM call): the answer has no citations → `skip` with reason "nothing to note".
+This covers the generator's abstain message (`generator.ABSTAIN_MESSAGE`, which has no citations), a failed
+generation and an uncited answer.
 
 Prompt rules: a note states only what the answer says, in the source's own verbs (same rule as the generator),
 one idea per note, and prefers updating a note on the same paper and topic over creating a near-duplicate.
@@ -165,24 +166,49 @@ fills the screen and chats and notes open as sheets.
   toast, the audit trail of a note, Export as Markdown.
 - Empty, loading, error, long-text and one-item states exist for every list (report, Part 7, stage 4).
 
-**Tokens (from the mockup):** night lacquer `#121a2b` page, `#172238` panels, `#26324d` lines, paper `#ebe6d9`
-text, `#8f98ad` muted, brass `#c9a24b` / `#f3dc98` rings and actions, aura `#5fd4ff` only while something works.
-Instrument Sans for interface text, Newsreader for answers and notes.
+**Tokens (from the approved mockup v5):** ink `#121a2b` page, panel `#172238`, line `#26324d`, paper `#ebe6d9`
+text, muted `#8f98ad`; gold only for rings and actions: gold `#f2b631`, gold-hi `#fff0b8`, gold-lo `#7a4a10`,
+glow `rgba(255,186,56,.65)`. Radii 6 and 10 px. Instrument Sans for interface text, Newsreader for answers and
+notes. The reference implementation of every ring move is `2026-12-06-ring-motion-reference.html` (open it and
+press Play); the front-end ports it, it does not re-derive it.
 
 **Ring motion system.** Rings are the only things that move; they always show state.
 
+A ring is a solid gold band: a short cylinder with an outer wall (polished gradient, lit from the upper left),
+a darker inner wall, a top face with two grooves and ten tick marks, a bottom face, and a blurred glow
+(rings ≥ 40 px). Walls are 12–40 CSS-3D facets (`size / 3.2`, clamped); band height is `max(2.5, 0.17·size)` px,
+inner radius 0.8 of the outer. Every fifth outer facet carries a notch so the spin is visible edge-on.
+
 | Ring | Where | Meaning |
 |---|---|---|
-| Hero (5 rings) | empty chat | waiting for a question; slow precession |
-| Stage ring | one per pipeline stage | spinning fast with a blue aura = running; stopped and bright = done; dashed and dim = failed |
-| Memory flight | note → question | a note was recalled for this question |
-| Note flight | answer → notes panel | the agent saved a note; the new card lands with a brief ring ripple |
-| Small rings | New chat, Notebook | identity only, static |
+| Hero stack (5 rings, 130 px, 30 px apart, tilted 74°) | empty chat | waiting; each spins on its axis (5 + 1.3·i s) and a slow wave runs up the stack (bob ±3.5 px, tilt ±4°, 1.7 rad/s, 0.75 rad phase step) |
+| Stage ring (22 px) | one per pipeline stage | coin-spin = running; still and glowing = done; dashed empty slot = not started |
+| Memory flight | recalled note → question | a note was recalled for this question |
+| Note flight | answer → notes panel | the agent saved a note |
+| Dock (4 small rings) | composer | the stage rings came home after the answer |
+| Small rings | New chat, Notebook, note icons | identity only, static |
 
-Implementation: an SVG hoop with a brass gradient, tilted in 3D with CSS transforms and precessing (cheapest
-layer, report Part 4); Motion for flights and list enter/exit. Only `transform` and `opacity` animate;
-flights last at most 1.1 s and never block input; under `prefers-reduced-motion` rings stand still, flights
-become a fade, and state is shown by brightness and an outline.
+Timings, measured from the reference reel and verified on the mockup (±80 ms):
+
+| Move | Timing | Easing |
+|---|---|---|
+| Charge: the stack tightens to 60 % spacing and brightens 1.5× | 200 ms | cubic in |
+| Chain launch: rings leave on a straight line toward the first stage, scale 0.42, spacing 1.4 ring widths | 140 ms each, 33 ms apart | expo out |
+| Hold with a 6 px drift; the tether fades over 300 ms | 230 ms | linear |
+| Settle: each ring curves (quadratic, 60 px sideways) into its stage slot, its plane following the path | 600 ms each, 100 ms apart | cubic in-out |
+| Fold home: stage rings bunch to 11 px spacing and fly into the dock as one move | 870 ms (spacing over the first 370 ms, in-out; travel cubic in) | as stated |
+| Note flight to the new card, with a straight tether | 300 ms | expo out |
+| Spark burst (16 sparks, 46 px) and ring flash at the card | 800 ms | cubic out |
+| Giant ring: grows to 0.95, topples to 78°, fades | 200 + 150 + 400 ms | cubic out, cubic out, linear |
+| Memory flight + small burst (8 sparks, 18 px) | 300 ms + 500 ms | expo out |
+
+Flying rings leave a light streak through their last 7 positions (width 0.16 of the drawn ring). Flyers start
+off-screen until their first pose, so nothing flashes at the corner.
+
+Implementation: plain CSS 3D transforms driven by one `requestAnimationFrame` tween helper (the mockup's
+`tween`), wrapped in React components; the CSS keyframes handle the idle spins. Only `transform`, `opacity` and
+`filter` animate; flights never block input. Under `prefers-reduced-motion` nothing spins or flies: tweens jump
+to their end, the stack stands still, and state is shown by brightness and an outline.
 
 Quality bar (report, Part 7): Playwright at 375, 768 and 1440 px in the default and reduced-motion modes;
 axe with zero serious or critical issues; keyboard-only walkthrough; Vitest for the SSE parser and the
@@ -231,7 +257,6 @@ with no pointing-back words; recall threshold; deleting a chat keeps notes; Mark
 
 ## 9. Open for the owner
 
-- The look and motion in the mockup (`.superpowers/brainstorm/…/rings-layout-v2.html`): what to change.
 - Package installs at build time (npm packages for `web/`, and the report's project skills): asked when reached.
 
 ## 10. Left to the builder
