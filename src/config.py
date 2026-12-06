@@ -80,7 +80,7 @@ class Settings(BaseSettings):
     llm_think: bool | None = False
     llm_temperature: float = Field(0.0, ge=0.0, le=2.0)  # grader, rewriter, verifier
     generator_temperature: float = Field(0.2, ge=0.0, le=2.0)
-    llm_timeout_s: float = Field(60.0, gt=0)
+    llm_timeout_s: float = Field(120.0, gt=0)  # local 9B at ~12 tok/s: a long verifier verdict can pass 60 s
     llm_max_retries: int = Field(2, ge=0, le=10)  # transient 429/5xx retries per call
 
     # ── Embeddings ────────────────────────────────────────────────────────────
