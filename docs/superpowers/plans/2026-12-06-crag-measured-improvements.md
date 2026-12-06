@@ -4,9 +4,9 @@
 
 **Goal:** Make every pipeline change measurable end to end, then use those measurements to add the two corrective steps the architecture still lacks (output-side correction and precision before grading) without making a 16 GB Mac slower than it is worth.
 
-**Architecture:** First add a deterministic end-to-end harness over a small golden set (answerable and unanswerable questions), so model and pipeline changes are judged by numbers instead of anecdotes. Then close the generator's overclaim problem in two layers: a precise attribution rule in the prompt, and a bounded "regenerate with verifier feedback" edge in the LangGraph (the original audit's target graph). Finally add an optional cross-encoder reranker between FAISS and the grader. It is adopted by default only if the retrieval benchmark and the harness show it pays for itself.
+**Architecture:** First add a deterministic end-to-end harness over a small golden set (answerable and unanswerable questions), so model and pipeline changes are judged by numbers instead of anecdotes. Then close the generator's overclaim problem in two layers: a precise attribution rule in the prompt, and a bounded "regenerate with verifier feedback" edge in the LangGraph (the original audit's target graph). Then add hybrid retrieval (dense + TF-IDF fused by RRF) and a better small embedder, both measured on the retrieval benchmark and the harness. Last, make the grader reason before it grades and write less.
 
-**Tech Stack:** Python 3.12, LangGraph 0.2, Ollama `qwen3.5:9b` (thinking off), FAISS + sentence-transformers (`CrossEncoder` is already installed), pytest.
+**Tech Stack:** Python 3.12, LangGraph 0.2, Ollama `qwen3.5:9b` (thinking off), FAISS + sentence-transformers 3 + scikit-learn TF-IDF, pytest.
 
 **Spec:** The "Spec: measured problems" section below. It was written from runs on 2026-12-06 and from `docs/AUDIT.md` §1.6 and §5.
 
@@ -15,7 +15,7 @@
 1. **End-to-end quality is unmeasured.** AUDIT §1.6 lists this as High. Only retrieval has a benchmark (`reports/retrieval_benchmark.md`). Model choices were made from 3 hand-read questions.
 2. **The generator overclaims.** It presents what a paper's abstract says it *explores* as what the paper *uses* (verifier flagged 4/5 runs of the "human-like LLM" question). In another run it called HallE-Switch "grounding in external information", which the source does not say. The verifier catches these, but the user is still served the flawed answer.
 3. **The grader dominates latency.** On an M4 (16 GB) with `qwen3.5:9b`, per question: retrieval 0.4 s, grader 20–38 s, generator 12–31 s, verifier 16–25 s. Generation runs at about 12 tok/s, so grader time scales with the passage text it must read (5 passages × up to 1,500 chars).
-4. **Dense-only retrieval:** paper hit@1 is 0.745 and evidence recall@5 is 0.504. Reranking was never evaluated (AUDIT §1.6, Medium).
+4. **Dense-only retrieval:** paper hit@1 is 0.745 and evidence recall@5 is 0.504. Adding TF-IDF by RRF reaches 0.824 / 0.592, and bge-small + TF-IDF reaches 0.843 / 0.651 (Task 4 table).
 
 ## Global Constraints
 
@@ -32,7 +32,7 @@
 2. **An "unanswerable" golden question is answerable from the corpus**, which would make abstention accuracy wrong. Each one is checked against its top-5 passages before it is committed. *(Task 1, Step 6)*
 3. **Regeneration pushes a slow question past the 180 s API deadline.** On the rewrite path plus a regeneration, the user would get a 504 instead of a flagged answer. Regeneration must be skipped when half the request budget is already spent. *(Task 3: `test_no_regeneration_when_time_budget_spent`)*
 4. **The regenerated answer drops all citations.** It must still be verified and carry the no-citations warning, not be served as clean. *(Task 3: `test_regenerated_answer_without_citations_is_warned`)*
-5. **A paper filter returns fewer candidates than `top_k`.** The reranker must return what exists, still restricted to the filtered papers. *(Task 4: `test_rerank_respects_paper_filter_and_short_lists`)*
+5. **A filtered search with hybrid on leaks other papers or a chunk the caller excluded.** Lexical ranking must use the same allowed rows and the same exclusions as dense search. *(Task 4: `test_hybrid_respects_paper_filter_and_excludes`)*
 
 ---
 
@@ -47,9 +47,9 @@
 | `src/pipeline/nodes/generator.py` (modify) | Attribution rule; feedback-aware `generate_answer`; regeneration bookkeeping |
 | `src/pipeline/graph.py` (modify) | `route_after_verifier` edge; recursion limit includes regenerations |
 | `src/pipeline/state.py` (modify) | `regen_count` field, initialised to 0 |
-| `src/vectorstore/reranker.py` (create) | `Reranker` wrapper over `CrossEncoder`, process-wide getter and setter |
-| `src/pipeline/nodes/retriever.py` (modify) | Over-fetch then rerank when a reranker is configured |
-| `src/evaluation/retrieval_benchmark.py` (modify) | `v02_pdf_rerank` configuration |
+| `src/vectorstore/lexical.py` (create) | `LexicalIndex` (TF-IDF) and `rrf` fusion |
+| `src/vectorstore/faiss_store.py`, `embeddings.py` (modify) | Hybrid search at query time; query prefix for bge |
+| `src/evaluation/retrieval_benchmark.py` (modify) | `v02_pdf_hybrid` configuration |
 | `src/config.py`, `README.md`, `docs/AUDIT.md` (modify) | New settings, documented results, audit status |
 | `tests/conftest.py` (modify) | `FakeLLM` records prompts and can vary verifier answers per call |
 
@@ -238,61 +238,92 @@ Also update `test_termination_within_recursion_limit` so it covers `max_regenera
 
 ---
 
-### Task 4: Optional cross-encoder reranker before the grader
+### Task 4: Hybrid retrieval (dense + TF-IDF, fused by RRF), then the embedder
+
+Measured 2026-12-06 on the 51-question retrieval set (`scratchpad/retrieval_exp.py`, full 26,747-chunk index; paper hit@1 / hit@5 / evidence recall@5):
+
+| Setup | hit@1 | hit@5 | recall@5 |
+|---|---|---|---|
+| MiniLM (current) | 0.745 | 0.824 | 0.504 |
+| MiniLM + TF-IDF | 0.824 | 0.941 | 0.592 |
+| bge-small | 0.784 | 0.863 | 0.610 |
+| bge-small + TF-IDF | 0.843 | 0.961 | 0.651 |
+
+On an 86-paper subset, EmbeddingGemma 2 + TF-IDF scored best (recall@5 0.761 vs 0.694 for bge-small + TF-IDF). It was rejected because it needs transformers 5 and sentence-transformers 6 (the project pins sentence-transformers <4) and about 40 min per index build. The questions were LLM-generated from the chunks, which favours keyword search, so Task 1's harness is the final judge. Hybrid search replaces the reranker: it is cheaper (TF-IDF fit 2.1 s at load, no extra model) and needs no download. `scikit-learn` is already installed as a sentence-transformers dependency; declare it explicitly, so this adds no new package.
 
 **Files:**
-- Create: `src/vectorstore/reranker.py`, `tests/test_reranker.py`
-- Modify: `src/config.py`, `src/pipeline/nodes/retriever.py`, `src/evaluation/retrieval_benchmark.py`, `reports/retrieval_benchmark.{md,json}`, `README.md`, `docs/AUDIT.md` §1.6
+- Create: `src/vectorstore/lexical.py`, `tests/test_hybrid.py`
+- Modify: `src/vectorstore/faiss_store.py` (`load`, `search`), `src/vectorstore/embeddings.py` (query prefix), `src/config.py`, `pyproject.toml`, `requirements.txt`, `src/evaluation/retrieval_benchmark.py`, `reports/retrieval_benchmark.{md,json}`, `README.md`, `docs/AUDIT.md` §1.6
 
 **Interfaces:**
-- Consumes: `FAISSStore.search(query, top_k, paper_ids=..., exclude_ids=...) -> list[dict]` (unchanged).
 - Produces:
-  - `Settings.rerank_model: str = ""`, where empty means off. The candidate is `"cross-encoder/ms-marco-MiniLM-L-6-v2"`, about 90 MB on first use; ask the owner before downloading.
-  - `Settings.rerank_candidates: int = Field(20, ge=1, le=100)`
-  - `class Reranker: __init__(self, model_name: str)` and `rerank(self, query: str, results: list[dict], top_k: int) -> list[dict]`. The latter returns at most `top_k` results ordered by `CrossEncoder.predict([(query, r["text"]), ...])` descending, adding `r["rerank_score"]`.
-  - `get_reranker() -> Reranker | None` (cached; `None` when `rerank_model` is empty) and `set_reranker(r: Reranker | None) -> None`, mirroring `get_store`/`set_store`
-  - `retriever_node`: with a reranker, it calls `search(top_k=rerank_candidates, …)`, then `rerank(query, results, settings.top_k)`. Without one, behaviour is unchanged.
+  - `Settings.hybrid_search: bool = True` (`CRAG_HYBRID_SEARCH`) and `Settings.hybrid_candidates: int = Field(50, ge=1, le=500)`
+  - `class LexicalIndex: __init__(self, texts: list[str])` fits `TfidfVectorizer(sublinear_tf=True, ngram_range=(1, 2), min_df=2, stop_words="english")` (`min_df=1` when there are fewer than 50 texts, so the test store works), and `rank(self, query: str, n: int, allowed: list[int] | None = None) -> list[int]` returns up to `n` row ids with score > 0, best first, restricted to `allowed`.
+  - `rrf(*ranked: list[int], k: int = 60) -> list[int]`: rows sorted by the sum of `1 / (k + rank + 1)`.
+  - `FAISSStore.load` builds a `LexicalIndex` over `chunks` when `hybrid_search` is on. `FAISSStore.search` then fuses dense top `hybrid_candidates` with lexical top `hybrid_candidates` (both under the same `allowed` rows), and applies the existing `exclude_ids` and content-hash dedupe to the fused order. Each result keeps `score` = dense cosine (or `None` when only the lexical list found it) and gains `rrf_score`. The evidence and API layers already read `score` with `.get`.
+  - `SentenceTransformerEmbedder.encode_query(texts) -> np.ndarray` adds `Settings.embedding_query_prefix: str = ""` (`CRAG_EMBEDDING_QUERY_PREFIX`) before encoding. `FAISSStore.search` calls it. Documents never get the prefix.
 
-- [ ] **Step 1: Write the failing tests** in `tests/test_reranker.py`. Use a stub with the `Reranker` interface that reverses the order; no model is loaded.
+- [ ] **Step 1: Write the failing tests** in `tests/test_hybrid.py`:
+  - `test_rrf_merges_and_orders`: `rrf([1, 2, 3], [3, 1]) [:2] == [1, 3]`
+  - `test_lexical_rank_respects_allowed`: `LexicalIndex(["alpha beta", "gamma", "alpha"]).rank("alpha", 5, allowed=[2]) == [2]`
+  - `test_hybrid_finds_exact_term_dense_misses(tiny_store)`: the tiny store's hashing embedder ranks poorly on a rare exact term (pick a token that occurs in one tiny-store chunk only), but `search(term, top_k=1)` returns that chunk with hybrid on.
+  - `test_hybrid_respects_paper_filter_and_excludes(tiny_store)`: with `paper_ids=["2402.00002"]` and one of its chunk ids in `exclude_ids`, every result is from that paper and the excluded id is absent.
+  - `test_hybrid_off_is_dense_only(tiny_store, settings_env)`: `CRAG_HYBRID_SEARCH=false` gives the same ids as before this task and no `rrf_score`.
+- [ ] **Step 2: Run** `.venv/bin/pytest tests/test_hybrid.py -v`. Expected: FAIL (`src.vectorstore.lexical` is missing).
+- [ ] **Step 3: Implement** the interfaces above. Run `.venv/bin/pytest -q`. Expected: all pass.
+- [ ] **Step 4: Benchmark** by adding `v02_pdf_hybrid` to `retrieval_benchmark.py` (the same index as `v02_pdf_noheader` with hybrid on). Expected: about 0.82 / 0.59 (hit@1 / recall@5). Record it in `reports/retrieval_benchmark.md`.
+- [ ] **Step 5: Commit** `Retrieval: hybrid dense + TF-IDF search fused by RRF (hit@1 0.745→X, recall@5 0.504→Y)`.
+- [ ] **Step 6: Switch the embedder to `BAAI/bge-small-en-v1.5`** (384-d, the same dimension; already in the local Hugging Face cache, so no download). Set `embedding_model` and `embedding_query_prefix="Represent this sentence for searching relevant passages: "`, then rebuild the index (`python -m src.vectorstore.build_index`, run in the background; ask the owner first, since it replaces `data/index`). Re-run the retrieval benchmark (expect about 0.84 / 0.65) and the Task 1 harness. Keep it if `paper_hit_rate` and `citation_precision` do not fall; otherwise revert the two settings and rebuild.
+- [ ] **Step 7: Commit** `Retrieval: bge-small embedder with query prefix (recall@5 Y→Z)` and update AUDIT §1.6 ("reranking was not evaluated" → hybrid adopted, with numbers).
+
+---
+
+### Task 5: Grader decides after its reason, writes less, and is measured
+
+Measured 2026-12-06 (one real call, 5 passages): 26.7 s cold = 4.7 s model load + 7.6 s reading 1,153 prompt tokens + 14.3 s writing 286 output tokens. The five one-sentence reasons are most of the cost. The schema also asks for `grade` before `reason`, which is the verdict-first flaw fixed in the verifier (commit `c249b2f`).
+
+**Files:**
+- Modify: `src/pipeline/nodes/grader.py` (`PassageGrade` field order and descriptions)
+- Create: `src/evaluation/grader_benchmark.py`, `reports/grader_benchmark.md`
+- Test: `tests/test_graph.py`, `tests/test_grader_benchmark.py`
+
+**Interfaces:**
+- Consumes: `evidence_recall(gold: str, passages: list[str]) -> float` from `src/evaluation/retrieval_benchmark.py`; `GRADER_SYSTEM_PROMPT`, `GRADER_HUMAN_PROMPT`, `BatchGrades` from `grader.py`; `FAISSStore.search`.
+- Produces:
+  - `PassageGrade` fields in order `id`, `reason`, `grade`. `reason` description: `"At most 12 words: why the passage does or does not answer the question"`.
+  - `label_passages(item: dict, results: list[dict]) -> list[str]`: for each passage, `"gold"` if `evidence_recall(item["context"], [r["text"]]) >= 0.5`, `"same_paper"` if `r["arxiv_id"] == item["arxiv_id"]`, else `"other_paper"`.
+  - `grade_metrics(labels: list[str], grades: list[str]) -> dict` with keys `gold_recall` (share of gold passages graded relevant; None if there are none) and `other_paper_relevant` (share of other-paper passages graded relevant; None if there are none).
+  - CLI: `python -m src.evaluation.grader_benchmark [--n 20]` takes the first `n` questions of `eval_dataset.json`, retrieves the top 5 with the configured index, grades them in one call with `include_raw=True`, and writes mean `gold_recall`, `other_paper_relevant`, output tokens and seconds per call to `reports/grader_benchmark.md`.
+
+- [ ] **Step 1: Write the failing tests.** In `tests/test_graph.py`, `test_grader_schema_reasons_before_grading` asserts `list(PassageGrade.model_fields) == ["id", "reason", "grade"]`. In `tests/test_grader_benchmark.py`:
 
 ```python
-class ReverseStub:
-    def rerank(self, query, results, top_k):
-        return list(reversed(results))[:top_k]
+def test_grade_metrics_splits_gold_and_other_papers():
+    m = grade_metrics(["gold", "same_paper", "other_paper", "other_paper"], ["relevant", "ambiguous", "relevant", "irrelevant"])
+    assert m == {"gold_recall": 1.0, "other_paper_relevant": 0.5}
 
-def test_retriever_overfetches_and_keeps_reranked_top_k(tiny_store, settings_env):
-    settings_env.setenv("CRAG_TOP_K", "2"); settings_env.setenv("CRAG_RERANK_CANDIDATES", "5")
-    get_settings.cache_clear(); set_reranker(ReverseStub())
-    dense = [r["chunk_id"] for r in tiny_store.search("retrieval evaluator", top_k=5)]
-    docs = retriever_node(create_initial_state("retrieval evaluator"))["documents"]
-    assert [d["chunk_id"] for d in docs] == list(reversed(dense))[:2]
+def test_grade_metrics_without_gold_is_none():
+    assert grade_metrics(["other_paper"], ["irrelevant"])["gold_recall"] is None
 
-def test_rerank_respects_paper_filter_and_short_lists(tiny_store, settings_env):
-    settings_env.setenv("CRAG_TOP_K", "3"); get_settings.cache_clear(); set_reranker(ReverseStub())
-    docs = retriever_node(create_initial_state("molecules", paper_filter=["2402.00002"]))["documents"]
-    assert len(docs) == 2 and {d["arxiv_id"] for d in docs} == {"2402.00002"}
-
-def test_no_reranker_by_default(settings_env):
-    assert get_reranker() is None
+def test_label_passages():
+    item = {"arxiv_id": "p1", "context": "the lightweight retrieval evaluator scores each retrieved document for the query"}
+    results = [{"arxiv_id": "p1", "text": "The lightweight retrieval evaluator scores each retrieved document for the query."},
+               {"arxiv_id": "p1", "text": "Unrelated method details."}, {"arxiv_id": "p2", "text": "Other paper."}]
+    assert label_passages(item, results) == ["gold", "same_paper", "other_paper"]
 ```
 
-Each test calls `set_reranker(None)` in teardown (a fixture with `yield`).
-
-- [ ] **Step 2: Run** `.venv/bin/pytest tests/test_reranker.py -v`. Expected: FAIL (`src.vectorstore.reranker` is missing).
-- [ ] **Step 3: Implement** the interfaces above. Load `CrossEncoder` lazily inside `Reranker.__init__`, so importing the module never touches the network.
-- [ ] **Step 4: Run** `.venv/bin/pytest -q`. Expected: all pass.
-- [ ] **Step 5: Benchmark retrieval.** Add a `v02_pdf_rerank` config to `retrieval_benchmark.py`: the same index as `v02_pdf_noheader`, with search wrapped as dense top 20 → rerank → k. Run `python -m src.evaluation.retrieval_benchmark` and record paper hit@1, evidence recall@2/@5 and p50 search latency against `v02_pdf_noheader` (0.745 / 0.422 / 0.504 / 24 ms).
-- [ ] **Step 6: Decide.**
-  - If reranked evidence recall@3 ≥ 0.504 (dense recall@5), run the harness with `CRAG_RERANK_MODEL=cross-encoder/ms-marco-MiniLM-L-6-v2 CRAG_TOP_K=3`. Adopt both as defaults if grader seconds (`node_s["grader"]`) fall and `answer_rate` and `citation_precision` stay within 0.05.
-  - Otherwise keep the reranker off by default and record why.
-  - Either way, update AUDIT §1.6 ("reranking was not evaluated" → the result).
-- [ ] **Step 7: Commit** `Retrieval: optional cross-encoder reranker (recall@3 X, grader Y s)`.
+- [ ] **Step 2: Run** `.venv/bin/pytest tests/test_grader_benchmark.py tests/test_graph.py -v`. Expected: FAIL (module missing; field order is `id, grade, reason`).
+- [ ] **Step 3: Measure the current grader first.** Implement `grader_benchmark.py`, then run it on the unchanged schema (`git stash` the field-order edit if it is already made). This is the baseline row in `reports/grader_benchmark.md`.
+- [ ] **Step 4: Reorder the fields** and set the `reason` description, then run `.venv/bin/pytest -q`. Expected: all pass.
+- [ ] **Step 5: Re-run the grader benchmark** and add the second row. Keep the change if `gold_recall` falls by no more than 0.05, `other_paper_relevant` rises by no more than 0.05, and mean seconds per call drop. Otherwise revert the field order or the reason length (whichever the numbers blame) and record why.
+- [ ] **Step 6: Commit** `Grader: reason before grade, 12-word reasons (gold recall X→Y, Z→W s per call)`.
 
 ---
 
 ## Out of scope (named, not planned)
 
-- **BM25/hybrid retrieval:** needs a new dependency; revisit only if Task 4 leaves recall@5 below 0.55.
+- **Cross-encoder reranker:** revisit only if hybrid search leaves evidence recall@5 below 0.6.
+- **EmbeddingGemma 2:** best on the subset, but needs a transformers 5 upgrade and about 40 min per index build; revisit when the project moves off sentence-transformers 3.
 - **Removing the v0.1 compatibility aliases** (`GEMINI_MODEL`, `get_creative_llm`, `MAX_CONTEXT_DOCS`, legacy `TOP_K` constants): wait until the owner's local evaluation work is merged, since it may import them.
 - **Cancelling in-flight LLM calls on client disconnect, and cross-process rate limiting** (AUDIT §1.6, Medium).
 - **Streaming partial answers:** `/chat/stream` already streams node progress.
