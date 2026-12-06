@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BookOpen, Ellipsis, Plus } from "lucide-react";
+import { Ellipsis } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { RingIcon } from "@/components/rings/StageRing";
 import { api } from "@/lib/api";
 import type { Session } from "@/lib/types";
 
@@ -67,7 +68,7 @@ export function ChatsSidebar({
   return (
     <nav aria-label="Chats" className="flex h-full flex-col gap-1 px-3 py-4">
       <Button variant="outline" className="mb-3 justify-start gap-2.5 rounded-md border-line bg-transparent" onClick={onNewChat}>
-        <Plus />
+        <RingIcon />
         New chat
       </Button>
 
@@ -114,7 +115,7 @@ export function ChatsSidebar({
       </div>
 
       <button type="button" onClick={onOpenNotebook} className="mt-2 flex items-center gap-2.5 rounded-sm px-2.5 py-2 text-left text-sm hover:bg-[#22304c]">
-        <BookOpen className="size-4 text-gold" aria-hidden />
+        <RingIcon />
         Notebook, {n} {n === 1 ? "note" : "notes"}
       </button>
 

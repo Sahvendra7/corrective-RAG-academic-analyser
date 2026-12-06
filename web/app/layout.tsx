@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Instrument_Sans, Newsreader } from "next/font/google";
 import "./globals.css";
+import "@/components/rings/rings.css";
 import { Providers } from "./providers";
 
 const sans = Instrument_Sans({ variable: "--font-sans", subsets: ["latin"] });

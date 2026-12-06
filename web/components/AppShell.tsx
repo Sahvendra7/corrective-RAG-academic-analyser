@@ -7,6 +7,7 @@ import { ChatView } from "@/components/ChatView";
 import { ChatsSidebar } from "@/components/ChatsSidebar";
 import { CommandMenu } from "@/components/CommandMenu";
 import { NotesPanel, type NotesTab } from "@/components/NotesPanel";
+import { FxLayer } from "@/components/rings/FxLayer";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 
@@ -71,6 +72,7 @@ export function AppShell() {
         </SheetContent>
       </Sheet>
       <CommandMenu onOpenChat={goToChat} onOpenNote={openNote} />
+      <FxLayer />
     </div>
   );
 }

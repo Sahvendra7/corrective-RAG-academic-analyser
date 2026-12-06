@@ -1,9 +1,10 @@
 "use client";
 
 import { useState } from "react";
+import { Dock } from "@/components/rings/Dock";
 import { Button } from "@/components/ui/button";
 
-export function Composer({ disabled, onSend }: { disabled: boolean; onSend: (query: string) => void }) {
+export function Composer({ disabled, onSend, dock }: { disabled: boolean; onSend: (query: string) => void; dock: { count: number; flash: number } }) {
   const [value, setValue] = useState("");
   return (
     <form
@@ -16,7 +17,7 @@ export function Composer({ disabled, onSend }: { disabled: boolean; onSend: (que
         setValue("");
       }}
     >
-      <span data-dock aria-hidden className="h-[30px] w-[22px] flex-none" />
+      <Dock count={dock.count} flash={dock.flash} />
       <input
         aria-label="Ask a question"
         placeholder="Ask a question or a follow-up"

@@ -10,10 +10,14 @@ import type { Result, StreamEvent } from "./types";
 export type StageState = "idle" | "running" | "done";
 
 export type ChatStreamState = {
+  /** Changes on every send; the rings restart with it. */
+  turn: number;
   question: string;
   sessionId: string | null;
   streaming: boolean;
   memory: { id: string; title: string }[];
+  /** memory_used arrived: the stream has started. */
+  started: boolean;
   rewritten?: string;
   stages: StageState[];
   result?: Result;
@@ -25,7 +29,7 @@ const IDLE: StageState[] = ["idle", "idle", "idle", "idle"];
 function apply(s: ChatStreamState, e: StreamEvent): ChatStreamState {
   switch (e.event) {
     case "memory_used":
-      return { ...s, memory: e.notes };
+      return { ...s, memory: e.notes, started: true };
     case "rewritten_query":
       return { ...s, rewritten: e.query };
     case "node_update": {
@@ -66,7 +70,7 @@ export function useChatStream(sessionId: string | null, opts: { onSession?: (id:
       abort.current?.abort();
       const ac = new AbortController();
       abort.current = ac;
-      setState({ question: query, sessionId, streaming: true, memory: [], stages: ["running", "idle", "idle", "idle"] });
+      setState({ turn: performance.now(), question: query, sessionId, streaming: true, memory: [], started: false, stages: ["running", "idle", "idle", "idle"] });
       let id = sessionId;
       try {
         if (!id) {

@@ -5,6 +5,7 @@ import { History, Pencil, Pin, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { NoteTrail } from "@/components/NoteTrail";
+import { RingIcon } from "@/components/rings/StageRing";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
@@ -61,10 +62,14 @@ export function NoteCard({ note, highlight }: { note: Note; highlight: boolean }
     <article
       ref={ref}
       aria-labelledby={titleId}
+      data-note-card={note.id}
       data-highlight={highlight}
       className="relative rounded-md border border-line bg-[#1d2a44] px-3.5 py-3 transition-colors data-[highlight=true]:border-gold"
     >
-      <h3 id={titleId} className="mb-1 pr-16 text-sm font-semibold break-words">
+      <h3 id={titleId} className="mb-1 flex items-center gap-2 pr-16 text-sm font-semibold break-words">
+        <span data-note-icon>
+          <RingIcon />
+        </span>
         {note.title}
       </h3>
       <div className="absolute top-2 right-2 flex">
