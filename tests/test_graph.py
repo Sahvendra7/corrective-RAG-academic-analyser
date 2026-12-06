@@ -244,3 +244,4 @@ def test_failed_regeneration_keeps_the_first_answer(tiny_store, fake_llm):
     assert state["answer_text"] == "The answer is X [1]." and not state.get("error")
     assert state["hallucination"] is True and fake_llm.calls.count("verify") == 1
     assert state["generation"].count("Possibly unsupported") == 1
+
