@@ -136,8 +136,11 @@ class NotebookDB:
         return row
 
     def _write_note(self, sql: str, args: tuple) -> int:
-        n = self._rowcount(sql, args)
-        self.version += 1
+        with self._lock:
+            with self._conn:
+                n = self._conn.execute(sql, args).rowcount
+            if n:
+                self.version += 1
         return n
 
     def create_note(self, title, body, paper_ids, session_id, message_id) -> dict:
