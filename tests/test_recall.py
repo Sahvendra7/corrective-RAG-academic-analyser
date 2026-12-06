@@ -32,3 +32,36 @@ def test_index_rebuilds_after_note_change(notebook_db):
 
 def test_empty_notebook_returns_empty(notebook_db):
     assert NoteIndex(notebook_db, HashingEmbedder()).recall("anything", None, 0.0) == []
+
+
+def test_stop_word_only_notes_do_not_crash(notebook_db):
+    notebook_db.create_note("It", "?", [], None, None)
+    notebook_db.create_note("What is that", "it is", [], None, None)
+    idx = NoteIndex(notebook_db, HashingEmbedder())
+    assert idx.search("it is")
+    assert idx.recall("it is", None, min_cosine=0.0)
+
+
+def test_concurrent_search_during_rebuild_is_consistent(notebook_db):
+    import threading
+
+    idx = NoteIndex(notebook_db, HashingEmbedder())
+    errors, stop = [], threading.Event()
+
+    def reader():
+        try:
+            while not stop.is_set():
+                for note, cos in idx.search("graph note"):
+                    assert isinstance(note, dict) and isinstance(cos, float)
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+
+    threads = [threading.Thread(target=reader) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for i in range(30):
+        notebook_db.create_note(f"graph note {i}", "body text", [], None, None)
+    stop.set()
+    for t in threads:
+        t.join()
+    assert not errors
