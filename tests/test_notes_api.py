@@ -78,3 +78,23 @@ def test_retry_only_after_failure(app, client):
 def test_patch_rejects_title_over_60(client, note):
     assert client.patch(f"/notes/{note['id']}", json={"title": "x" * 61}).status_code == 422
     assert client.patch(f"/notes/{note['id']}", json={"body": "x" * 4001}).status_code == 422
+
+
+def test_retry_shows_pending_until_new_decision(app, client):
+    sid = client.post("/sessions").json()["id"]
+    mid = _ask(client, sid, "What does the retrieval evaluator do?")[-2]["message_id"]
+    _wait_jobs(app)
+    app.state.db.add_event(mid, "failed", "boom", label="timeout")  # the first run failed
+    assert client.get(f"/messages/{mid}/note-decision").json()["status"] == "failed"
+    app.state.note_agent = agent = StubAgent(block=True)
+    assert client.post(f"/messages/{mid}/notes/retry").status_code == 202
+    assert agent.started.wait(5)
+    assert client.get(f"/messages/{mid}/note-decision").json()["status"] == "pending"
+    agent.release.set()
+    end = time.monotonic() + 2
+    while time.monotonic() < end:
+        d = client.get(f"/messages/{mid}/note-decision").json()
+        if d["status"] != "pending":
+            break
+        time.sleep(0.02)
+    assert d["status"] == "create"

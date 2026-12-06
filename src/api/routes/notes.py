@@ -72,10 +72,11 @@ def router() -> APIRouter:
 
     @r.get("/messages/{message_id}/note-decision")
     async def note_decision(request: Request, message_id: str) -> dict[str, Any]:
+        job = request.app.state.note_jobs.get(message_id)
+        if job is not None and not job.done():  # a live job wins over any older event (e.g. a failed one being retried)
+            return {"status": "pending", "reason": None, "note_id": None, "label": None}
         event = _db(request).message_decision(message_id)
         if event is None:
-            if message_id in request.app.state.note_jobs:
-                return {"status": "pending", "reason": None, "note_id": None, "label": None}
             raise HTTPException(status_code=404, detail="No note decision for this message")
         return {"status": event["action"], "reason": event["reason"], "note_id": event["note_id"], "label": event["label"]}
 
