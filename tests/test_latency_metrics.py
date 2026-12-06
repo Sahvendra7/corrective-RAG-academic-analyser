@@ -38,7 +38,7 @@ def test_generator_latency_timing(settings_env):
         }
     ]
 
-    def slow_answer(query, evidence, llm):
+    def slow_answer(query, evidence, llm, feedback=None):
         time.sleep(0.1)
         return "Mock response answer [1]."
 

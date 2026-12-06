@@ -74,6 +74,11 @@ GENERATOR_HUMAN_PROMPT = """Question: {query}
 
 Answer the question using only these sources, with [n] citations."""
 
+REGENERATE_PROMPT = """
+
+A reviewer found these statements unsupported by the sources. Rewrite the answer without them, keeping only what the sources state:
+{claims}"""
+
 MAX_CONTEXT_DOCS = 6  # v0.1 name; the active cap is Settings.max_evidence_docs
 
 
@@ -104,16 +109,12 @@ def source_label(evidence: list[Document]) -> str:
     return SOURCE_WEB if has_web else SOURCE_FAISS if has_local else SOURCE_NONE
 
 
-def generate_answer(query: str, evidence: list[Document], llm) -> str:
-    """Raw model answer (raises on LLM failure)."""
-    messages = [
-        SystemMessage(content=GENERATOR_SYSTEM_PROMPT),
-        HumanMessage(
-            content=GENERATOR_HUMAN_PROMPT.format(
-                query=query, sources=format_evidence(evidence, get_settings().max_evidence_chars)
-            )
-        ),
-    ]
+def generate_answer(query: str, evidence: list[Document], llm, feedback: list[str] | None = None) -> str:
+    """Raw model answer (raises on LLM failure). ``feedback``: claims a verifier found unsupported."""
+    human = GENERATOR_HUMAN_PROMPT.format(query=query, sources=format_evidence(evidence, get_settings().max_evidence_chars))
+    if feedback:
+        human += REGENERATE_PROMPT.format(claims="\n".join(f"- {c}" for c in feedback))
+    messages = [SystemMessage(content=GENERATOR_SYSTEM_PROMPT), HumanMessage(content=human)]
     answer = response_text(llm.invoke(messages))
     return answer.removeprefix("<answer>").removesuffix("</answer>").strip()
 
@@ -136,11 +137,24 @@ def generator_node(state: CRAGState) -> dict:
             "trace": trace_entry(state, "generator", started, "abstained: no usable evidence"),
         }
 
+    # A second visit after the verifier listed unsupported claims is a regeneration.
+    feedback = state.get("grounding", {}).get("unsupported_claims") if state.get("answer_text") else None
+    regen = {"regen_count": state.get("regen_count", 0) + 1} if feedback else {}
+    if feedback:
+        warnings = [w for w in warnings if w != NO_CITATIONS]  # recomputed for the new answer
+
     gen_started = time.perf_counter()
     try:
-        raw = generate_answer(state["query"], evidence, get_generator_llm())
+        raw = generate_answer(state["query"], evidence, get_generator_llm(), feedback=feedback)
     except Exception as exc:
         logger.error("[GENERATOR] generation failed: %s", exc)
+        if feedback:  # keep the first, already verified and annotated answer
+            return {
+                **regen,
+                "grounding": {**state.get("grounding", {}), "regeneration_failed": True},
+                "llm_calls": state.get("llm_calls", 0) + 1,
+                "trace": trace_entry(state, "generator", started, "regeneration failed: kept the first answer"),
+            }
         warnings.append(GENERATION_FAILED)
         return {
             "evidence": evidence,
@@ -166,7 +180,10 @@ def generator_node(state: CRAGState) -> dict:
     sources_md = render_sources(citations)
     generation = answer + (f"\n\n{sources_md}" if sources_md else "")
     detail = f"{len(evidence)} passages, cited {cited or 'none'}" + (f", removed invalid {invalid}" if invalid else "")
+    if feedback:
+        detail = f"regenerated: {len(feedback)} unsupported claims removed; {detail}"
     return {
+        **regen,
         "evidence": evidence,
         "generation": generation,
         "answer_text": answer,

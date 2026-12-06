@@ -56,6 +56,8 @@ class FakeLLM:
     verdict: dict | None = None  # overrides the verifier's whole answer
     fail: set[str] = field(default_factory=set)  # kinds that raise: grade, generate, rewrite, verify
     calls: list[str] = field(default_factory=list)
+    prompts: list[str] = field(default_factory=list)  # last message of every plain invoke
+    unsupported_seq: list[list[str]] | None = None  # per verify call, overrides ``unsupported``
 
     def _maybe_fail(self, kind: str) -> None:
         self.calls.append(kind)
@@ -63,6 +65,7 @@ class FakeLLM:
             raise RuntimeError(f"simulated {kind} failure (429)")
 
     def invoke(self, messages):
+        self.prompts.append(messages[-1].content)
         system = messages[0].content
         if "rewrite questions" in system:
             self._maybe_fail("rewrite")
@@ -90,9 +93,8 @@ class FakeLLM:
                     llm._maybe_fail("verify")
                     if llm.verdict is not None:
                         return schema(**llm.verdict)
-                    return schema(
-                        hallucination=bool(llm.unsupported), reasoning="fake", unsupported_claims=llm.unsupported
-                    )
+                    claims = llm.unsupported_seq.pop(0) if llm.unsupported_seq else llm.unsupported
+                    return schema(hallucination=bool(claims), reasoning="fake", unsupported_claims=claims)
                 raise AssertionError(f"unexpected schema {schema}")
 
         return _Structured()

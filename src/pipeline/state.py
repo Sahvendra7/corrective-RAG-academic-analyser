@@ -15,6 +15,7 @@ evidence                  the numbered passages the generator was given; citatio
 citations                 evidence entries actually cited in the answer
 grade                     overall decision: relevant | ambiguous | irrelevant
 retry_count               query rewrites performed (bounded by Settings.max_rewrites)
+regen_count               answers rewritten from verifier feedback (bounded by Settings.max_regenerations)
 grounding                 result of the grounding check (see nodes/hallucination.py)
 trace                     one entry per node execution: node, duration, short detail
 warnings                  user-visible problems (index missing, grader failure, …)
@@ -97,6 +98,7 @@ class CRAGState(TypedDict, total=False):
 
     # Control flow / observability
     retry_count: int
+    regen_count: int
     web_search_used: bool
     source: str
     error: str
@@ -133,6 +135,7 @@ def create_initial_state(
         hallucination_reasoning="",
         grounding={},
         retry_count=0,
+        regen_count=0,
         web_search_used=False,
         source=SOURCE_NONE,
         error="",
@@ -142,6 +145,11 @@ def create_initial_state(
         retrieval_ms=0.0,
         generation_ms=0.0,
     )
+
+
+def elapsed_ms(state: CRAGState) -> float:
+    """Time spent in nodes so far (the sum of the trace)."""
+    return sum(t["ms"] for t in state.get("trace", []))
 
 
 def trace_entry(state: CRAGState, node: str, started: float, detail: str) -> list[dict[str, Any]]:

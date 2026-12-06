@@ -7,8 +7,10 @@ from pathlib import Path
 import pytest
 
 from src.config import get_settings
-from src.pipeline.graph import recursion_limit, route_after_grader, run_query
-from src.pipeline.nodes.generator import ABSTAIN_MESSAGE
+from langgraph.graph import END
+
+from src.pipeline.graph import recursion_limit, route_after_grader, route_after_verifier, run_query
+from src.pipeline.nodes.generator import ABSTAIN_MESSAGE, NO_CITATIONS
 from src.pipeline.nodes.grader import GRADER_FAILED
 from src.pipeline.nodes.retriever import INDEX_UNAVAILABLE, set_store
 from src.pipeline.nodes.web_search import WEB_DISABLED, WEB_NO_KEY
@@ -51,8 +53,10 @@ def test_ambiguous_loop_is_bounded_and_never_duplicates(tiny_store, fake_llm, se
 def test_termination_within_recursion_limit(tiny_store, fake_llm, settings_env, max_rewrites):
     settings_env.setenv("CRAG_MAX_REWRITES", str(max_rewrites))
     settings_env.setenv("CRAG_TOP_K", "1")
+    settings_env.setenv("CRAG_MAX_REGENERATIONS", "2")
     get_settings.cache_clear()
     fake_llm.grade_fn = lambda q, t: "ambiguous"
+    fake_llm.unsupported = ["never satisfied"]
     state = run_query("never good enough")
     assert state["retry_count"] == max_rewrites
     assert len(state["trace"]) <= recursion_limit()
@@ -176,3 +180,67 @@ def test_generator_prompt_requires_faithful_attribution():
 
     rule = next(line for line in GENERATOR_SYSTEM_PROMPT.splitlines() if "explores" in line)
     assert '"uses"' in rule
+
+
+Q = "What does the retrieval evaluator do?"
+
+
+def test_unsupported_claims_trigger_one_regeneration(tiny_store, fake_llm):
+    fake_llm.unsupported_seq = [["claim A"], []]
+    state = run_query(Q)
+    assert fake_llm.calls == ["grade", "generate", "verify", "generate", "verify"]
+    assert state["regen_count"] == 1 and state["hallucination"] is False
+    assert "claim A" not in fake_llm.prompts[0] and "claim A" in fake_llm.prompts[1]  # feedback only on the rewrite
+    assert "Possibly unsupported" not in state["generation"]
+    assert any(t["detail"].startswith("regenerated: ") for t in state["trace"])
+
+
+def test_regeneration_is_bounded(tiny_store, fake_llm):
+    fake_llm.unsupported = ["claim A"]  # verifier never satisfied
+    state = run_query(Q)
+    assert fake_llm.calls.count("generate") == 2 and state["hallucination"] is True
+    assert state["generation"].count("Possibly unsupported") == 1
+
+
+def test_no_regeneration_when_verifier_failed(tiny_store, fake_llm):
+    fake_llm.fail = {"verify"}
+    assert run_query(Q)["regen_count"] == 0
+
+
+def test_no_regeneration_when_disabled(tiny_store, fake_llm, settings_env):
+    settings_env.setenv("CRAG_MAX_REGENERATIONS", "0")
+    get_settings.cache_clear()
+    fake_llm.unsupported = ["claim A"]
+    run_query(Q)
+    assert fake_llm.calls.count("generate") == 1
+
+
+def test_no_regeneration_when_time_budget_spent(settings_env):
+    state = {"grounding": {"checked": True, "unsupported_claims": ["x"]}, "regen_count": 0,
+             "trace": [{"node": "grader", "ms": 95_000.0}]}
+    assert route_after_verifier(state) == END  # 95 s > 180 s / 2
+
+
+def test_regenerated_answer_without_citations_is_warned(tiny_store, fake_llm):
+    answers = iter(["The evaluator scores passages [1].", "The evaluator scores passages."])
+    fake_llm.answer_fn = lambda q, s: next(answers)
+    fake_llm.unsupported_seq = [["claim A"], []]
+    state = run_query(Q)
+    assert NO_CITATIONS in state["warnings"] and state["trace"][-1]["node"] == "hallucination_checker"
+
+
+def test_failed_regeneration_keeps_the_first_answer(tiny_store, fake_llm):
+    fake_llm.unsupported = ["claim A"]
+    real = fake_llm.invoke
+
+    def invoke(messages):
+        if "Rewrite the answer" in messages[-1].content:
+            fake_llm.calls.append("generate")
+            raise RuntimeError("simulated timeout")
+        return real(messages)
+
+    fake_llm.invoke = invoke
+    state = run_query(Q)
+    assert state["answer_text"] == "The answer is X [1]." and not state.get("error")
+    assert state["hallucination"] is True and fake_llm.calls.count("verify") == 1
+    assert state["generation"].count("Possibly unsupported") == 1

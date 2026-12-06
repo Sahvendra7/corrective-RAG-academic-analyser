@@ -104,6 +104,7 @@ class Settings(BaseSettings):
 
     # ── Corrective policy ─────────────────────────────────────────────────────
     max_rewrites: int = Field(2, ge=0, le=5)  # query rewrites before web fallback
+    max_regenerations: int = Field(1, ge=0, le=2)  # rewrites of an answer the verifier flagged
     web_search_enabled: bool = True
     web_max_results: int = Field(3, ge=1, le=10)
     web_timeout_s: float = Field(15.0, gt=0)

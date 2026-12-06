@@ -39,6 +39,8 @@ question ─► retriever ─► grader (1 batched LLM call)
               ambiguous, rewrites left ─► rewriter ─► retriever (bounded by CRAG_MAX_REWRITES)
               otherwise ─► web search (Tavily, results graded) ─► generator
               no usable evidence ─► fixed "not found" answer (no LLM call)
+grounding check ─ unsupported claims ─► generator rewrites the answer without them, checked again
+                                        (once, bounded by CRAG_MAX_REGENERATIONS and half the request time)
 ```
 
 * **Evidence classes.** Paper passages and web results are kept apart: web results are labelled
@@ -46,7 +48,8 @@ question ─► retriever ─► grader (1 batched LLM call)
 * **Untrusted content.** Paper text and web pages are wrapped in `<source>` tags and every prompt
   tells the model to ignore instructions inside them. No node executes tools or code.
 * **Bounded cost.** One grading call per retrieval round, one call per rewrite, one generation call
-  and one verification call: at most 8 LLM calls per question with the defaults.
+  and one verification call, plus two per answer regeneration: at most 10 LLM calls per question
+  with the defaults.
 * **Observability.** Every node appends a trace entry (duration and a short detail) that the API
   returns and the UI shows; problems (index missing, grader failure, web search unavailable)
   are returned as user-visible warnings.
@@ -186,6 +189,7 @@ All settings live in `src/config.py` and are read from the environment or `.env`
 | `CRAG_CONTEXTUAL_HEADERS` | false | embed "title \| section" with each chunk (did not help on the benchmark) |
 | `CRAG_TOP_K` | 5 | passages retrieved per round |
 | `CRAG_MAX_REWRITES` | 2 | query rewrites before falling back to the web (0–5) |
+| `CRAG_MAX_REGENERATIONS` | 1 | rewrites of an answer the verifier flagged (0–2). On the golden set it halved the flag rate (4/12 → 2/12) at an unchanged median time (82 → 74 s) |
 | `CRAG_WEB_SEARCH_ENABLED` | true | global switch for Tavily |
 | `CRAG_WEB_MAX_RESULTS` / `CRAG_WEB_TIMEOUT_S` | 3 / 15 | Tavily request |
 | `CRAG_MAX_EVIDENCE_DOCS` / `CRAG_MAX_EVIDENCE_CHARS` | 6 / 1500 | evidence given to the generator and verifier |

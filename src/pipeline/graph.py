@@ -7,17 +7,20 @@ LangGraph wiring of the Corrective RAG pipeline.
              ─ ambiguous, rewrites left ──► rewriter → retriever (loop)
              ─ irrelevant, web unavailable, rewrites left ─► rewriter → retriever (loop)
              ─ otherwise ─────────────────► web_search ──────────► generator
-      generator ─ answer written ─► hallucination_checker → END
+      generator ─ answer written ─► hallucination_checker
                 ─ abstained / failed ─────────────────────────────► END
+      hallucination_checker ─ unsupported claims, regenerations and time left ─► generator (with the claims)
+                            ─ otherwise ──────────────────────────────────────► END
 
-Termination: the only cycle is rewriter → retriever → grader, and the
-rewriter increments ``retry_count``, which routing compares with
-``Settings.max_rewrites`` (≤ 5). ``recursion_limit`` is derived from that bound
+Termination: the cycles are rewriter → retriever → grader, bounded by
+``retry_count`` against ``Settings.max_rewrites`` (≤ 5), and
+generator → hallucination_checker, bounded by ``regen_count`` against
+``Settings.max_regenerations`` (≤ 2). ``recursion_limit`` is derived from that bound
 and passed explicitly, so a routing bug fails loudly instead of looping.
 
 LLM calls per question: 1 grading call per retrieval round, 1 per rewrite,
-≤1 web grading call, 1 generation call, 1 verification call. With the
-defaults the worst case is 3 + 2 + 1 + 1 + 1 = 8 calls (v0.1: up to
+≤1 web grading call, 1 generation call, 1 verification call, and 2 more per
+regeneration. With the defaults the worst case is 3 + 2 + 1 + 2 + 2 = 10 calls (v0.1: up to
 3 × (2 + top_k) + top_k + 2).
 
 Usage::
@@ -42,7 +45,7 @@ from src.pipeline.nodes.hallucination import hallucination_node
 from src.pipeline.nodes.retriever import retriever_node
 from src.pipeline.nodes.rewriter import rewriter_node
 from src.pipeline.nodes.web_search import web_search_node
-from src.pipeline.state import GRADE_RELEVANT, CRAGState, create_initial_state
+from src.pipeline.state import GRADE_RELEVANT, CRAGState, create_initial_state, elapsed_ms
 
 logger = logging.getLogger(__name__)
 
@@ -75,12 +78,30 @@ def route_after_grader(state: CRAGState) -> str:
 
 
 def route_after_generator(state: CRAGState) -> str:
+    if state.get("grounding", {}).get("regeneration_failed"):
+        return END
     return NODE_HALLUCINATION if state.get("evidence") and state.get("answer_text") else END
 
 
+def route_after_verifier(state: CRAGState) -> str:
+    """Rewrite a flagged answer once, unless half the request budget is already spent."""
+    settings = get_settings()
+    grounding = state.get("grounding", {})
+    if (
+        grounding.get("checked")
+        and grounding.get("unsupported_claims")
+        and state.get("regen_count", 0) < settings.max_regenerations
+        and elapsed_ms(state) < settings.request_timeout_s * 500
+    ):
+        return NODE_GENERATOR
+    return END
+
+
 def recursion_limit() -> int:
-    """Upper bound on node executions: 3 per retrieval round + web + generate + verify + slack."""
-    return 3 * (get_settings().max_rewrites + 1) + 6
+    """Upper bound on node executions: 3 per retrieval round + web + generate + verify + slack,
+    plus generate + verify per regeneration."""
+    s = get_settings()
+    return 3 * (s.max_rewrites + 1) + 6 + 2 * s.max_regenerations
 
 
 def build_graph():
@@ -104,7 +125,7 @@ def build_graph():
     graph.add_conditional_edges(
         NODE_GENERATOR, route_after_generator, {NODE_HALLUCINATION: NODE_HALLUCINATION, END: END}
     )
-    graph.add_edge(NODE_HALLUCINATION, END)
+    graph.add_conditional_edges(NODE_HALLUCINATION, route_after_verifier, {NODE_GENERATOR: NODE_GENERATOR, END: END})
     return graph.compile()
 
 
