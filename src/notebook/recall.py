@@ -16,6 +16,9 @@ class NoteIndex:
         self._snap: tuple = (-1, [], None, None)  # (version, notes, vecs, lex), replaced whole
 
     def _snapshot(self) -> tuple:
+        snap = self._snap
+        if snap[0] == self.db.version:  # fast path: no lock while the index is current
+            return snap
         with self._lock:
             version = self.db.version
             if self._snap[0] != version:
@@ -36,7 +39,7 @@ class NoteIndex:
             return []
         cos = vecs @ self.embedder.encode_query([query])[0]
         dense = cos.argsort()[::-1].tolist()
-        order = rrf(dense, lex.rank(query, len(notes)) if lex else [])[:k]
+        order = rrf(dense, lex.rank(query, len(notes)) if lex is not None else [])[:k]
         return [(notes[i], float(cos[i])) for i in order]
 
     def recall(self, question: str, previous_question: str | None, min_cosine: float, k: int = 3) -> list[dict]:

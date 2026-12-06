@@ -1,3 +1,5 @@
+import threading
+
 from src.notebook.recall import NoteIndex
 from src.vectorstore.embeddings import HashingEmbedder
 
@@ -40,28 +42,55 @@ def test_stop_word_only_notes_do_not_crash(notebook_db):
     idx = NoteIndex(notebook_db, HashingEmbedder())
     assert idx.search("it is")
     assert idx.recall("it is", None, min_cosine=0.0)
+    assert idx._snap[3] is None  # dense-only path ran
+
+
+class _BlockingEmbedder(HashingEmbedder):
+    """The first encode() call after `arm()` parks until `release` is set."""
+
+    def __init__(self):
+        super().__init__()
+        self.entered, self.release, self._armed = threading.Event(), threading.Event(), False
+
+    def arm(self):
+        self._armed = True
+
+    def encode(self, texts, batch_size=64):
+        if self._armed:
+            self._armed = False
+            self.entered.set()
+            assert self.release.wait(5)
+        return super().encode(texts, batch_size)
 
 
 def test_concurrent_search_during_rebuild_is_consistent(notebook_db):
-    import threading
+    emb = _BlockingEmbedder()
+    notebook_db.create_note("graph note 0", "body", [], None, None)
+    idx = NoteIndex(notebook_db, emb)
+    idx.search("graph")  # first build, not blocked
+    notebook_db.create_note("graph note 1", "body", [], None, None)
+    emb.arm()
+    results, errors = {}, []
 
-    idx = NoteIndex(notebook_db, HashingEmbedder())
-    errors, stop = [], threading.Event()
-
-    def reader():
+    def run(name):
         try:
-            while not stop.is_set():
-                for note, cos in idx.search("graph note"):
-                    assert isinstance(note, dict) and isinstance(cos, float)
+            results[name] = idx.search("graph note")
         except Exception as e:  # noqa: BLE001
             errors.append(e)
 
-    threads = [threading.Thread(target=reader) for _ in range(4)]
-    for t in threads:
-        t.start()
-    for i in range(30):
-        notebook_db.create_note(f"graph note {i}", "body text", [], None, None)
-    stop.set()
-    for t in threads:
-        t.join()
+    a = threading.Thread(target=run, args=("a",), daemon=True)
+    b = threading.Thread(target=run, args=("b",), daemon=True)
+    try:
+        a.start()
+        assert emb.entered.wait(5)  # rebuild is in progress and parked
+        b.start()
+        b.join(0.3)  # b must wait for the rebuild, never read half-built state
+        assert "b" not in results
+    finally:
+        emb.release.set()
+        a.join(5)
+        b.join(5)
     assert not errors
+    for name in ("a", "b"):
+        assert sorted(n["title"] for n, _ in results[name]) == ["graph note 0", "graph note 1"]
+        assert all(isinstance(c, float) for _, c in results[name])
