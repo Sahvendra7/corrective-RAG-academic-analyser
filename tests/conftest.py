@@ -53,6 +53,7 @@ class FakeLLM:
     answer_fn: Callable[[str, list[str]], str] = field(default_factory=lambda: (lambda q, s: "The answer is X [1]."))
     rewrite_fn: Callable[[str], str] = field(default_factory=lambda: (lambda q: f"{q} expanded"))
     unsupported: list[str] = field(default_factory=list)
+    verdict: dict | None = None  # overrides the verifier's whole answer
     fail: set[str] = field(default_factory=set)  # kinds that raise: grade, generate, rewrite, verify
     calls: list[str] = field(default_factory=list)
 
@@ -87,6 +88,8 @@ class FakeLLM:
                     )
                 if schema.__name__ == "HallucinationGrade":
                     llm._maybe_fail("verify")
+                    if llm.verdict is not None:
+                        return schema(**llm.verdict)
                     return schema(
                         hallucination=bool(llm.unsupported), reasoning="fake", unsupported_claims=llm.unsupported
                     )

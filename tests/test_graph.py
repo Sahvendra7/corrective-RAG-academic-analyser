@@ -111,6 +111,14 @@ def test_unsupported_claims_and_numbers_are_annotated(tiny_store, fake_llm):
     assert "Possibly unsupported" in state["generation"] and "42.7" in state["generation"]
 
 
+def test_flag_without_listed_claims_shows_the_reasoning(tiny_store, fake_llm):
+    # qwen3.5:9b sometimes says hallucination=true but lists no claim; the user must still see why.
+    fake_llm.verdict = {"hallucination": True, "reasoning": "Source 1 only says it explores X.", "unsupported_claims": []}
+    state = run_query("What does the retrieval evaluator do?")
+    assert state["hallucination"] is True
+    assert "Source 1 only says it explores X." in state["generation"]
+
+
 def test_fabricated_citations_are_removed(tiny_store, fake_llm):
     fake_llm.grade_fn = keyword_grader({"retrieval evaluator": "relevant"})
     fake_llm.answer_fn = lambda q, s: "It scores documents [1][4]. Sources: [4] Invented Paper, 2099"

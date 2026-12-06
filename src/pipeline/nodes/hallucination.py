@@ -35,9 +35,11 @@ VERIFY_FAILED = "The grounding check could not run; the answer is unverified."
 
 
 class HallucinationGrade(BaseModel):
-    hallucination: bool = Field(description="True if any claim in the answer is not supported by the sources")
-    reasoning: str = Field(description="Brief explanation")
+    # Field order is generation order: the verdict comes last so it follows from the listed claims.
+    # Verdict-first made qwen3.5:9b answer "true" and then list no claim, or invent one to justify it.
+    reasoning: str = Field(description="Brief check of the answer's claims against the sources")
     unsupported_claims: list[str] = Field(default_factory=list, description="Unsupported claims, quoted briefly")
+    hallucination: bool = Field(description="True if any claim in the answer is not supported by the sources")
 
 
 HALLUCINATION_SYSTEM_PROMPT = f"""You check whether an answer is supported by its sources.
@@ -56,7 +58,8 @@ Answer to check:
 {answer}
 </answer>
 
-List every unsupported claim."""
+List every unsupported claim. Sentences saying the sources do not mention or cover something are
+not claims: never list them."""
 
 
 def check_hallucination(query: str, answer: str, sources: str, llm) -> dict:
@@ -93,6 +96,8 @@ def annotate_answer(generation: str, grounding: dict) -> str:
     elif grounding.get("unsupported_claims"):
         claims = "\n".join(f"  - {c}" for c in grounding["unsupported_claims"][:5])
         notes.append(f"⚠️ **Possibly unsupported by the sources** — verify before relying on:\n{claims}")
+    elif grounding.get("hallucination"):
+        notes.append(f"⚠️ **Possibly unsupported by the sources**: {grounding.get('reasoning', '')[:500]}")
     if grounding.get("unsupported_numbers"):
         notes.append("⚠️ Numbers not found in any source: " + ", ".join(grounding["unsupported_numbers"][:8]))
     return generation if not notes else generation + "\n\n" + "\n\n".join(notes)
