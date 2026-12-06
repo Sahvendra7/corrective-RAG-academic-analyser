@@ -42,8 +42,10 @@ def fake_server(settings_env, monkeypatch):
 def test_default_provider_is_local_ollama(settings_env):
     settings_env.delenv("CRAG_LLM_PROVIDER")
     settings_env.delenv("CRAG_LLM_BASE_URL")
+    settings_env.delenv("CRAG_LLM_MODEL", raising=False)
     get_settings.cache_clear()
     assert get_settings().llm_provider == "ollama"
+    assert get_settings().llm_model == "qwen3.5:9b"
     assert llm_factory.base_url() == "http://localhost:11434"
 
 
@@ -58,7 +60,7 @@ def test_unreachable_server_is_reported(settings_env):
 def test_ollama_model_must_be_pulled(fake_server, settings_env):
     settings_env.setenv("CRAG_LLM_MODEL", "llama3.1")
     get_settings.cache_clear()
-    fake_server["payload"] = {"models": [{"name": "qwen2.5:7b"}]}
+    fake_server["payload"] = {"models": [{"name": "qwen3.5:9b"}]}
     assert "ollama pull llama3.1" in llm_factory.status()
 
     llm_factory.reset_llms()

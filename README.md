@@ -74,13 +74,26 @@ The pipeline needs a chat model that can follow a JSON schema (grading and groun
 structured output). By default it talks to [Ollama](https://ollama.com):
 
 ```bash
-ollama pull qwen2.5:7b      # default model (~4.7 GB); any Ollama chat model works
+ollama pull qwen3.5:9b      # default model (~7.6 GB); any Ollama chat model works
 ollama serve                # if the Ollama app is not already running (http://localhost:11434)
 ```
 
-Pick another model with `CRAG_LLM_MODEL` (e.g. `llama3.1:8b`, `qwen2.5:14b` for better grading,
-`qwen2.5:3b` / `llama3.2:3b` on small machines). 7B+ instruction-tuned models follow the grader's
-schema reliably; smaller ones work but grade less accurately.
+Pick another model with `CRAG_LLM_MODEL`. On a 16 GB machine `qwen3.5:9b` fits comfortably; on
+smaller machines use `qwen2.5:7b` (faster, weaker grading) or `qwen2.5:3b`.
+
+#### Choosing a model
+
+Compared end-to-end (grader, generator, grounding check) on three questions about the CRAG paper,
+one of them outside the corpus, with thinking off (`CRAG_LLM_THINK=false`; thinking was ~3× slower
+with no quality gain):
+
+| Model | Result |
+|---|---|
+| **`qwen3.5:9b`** (default) | All three answered correctly with citations, best grading, declined the out-of-corpus question, no false grounding flags |
+| `qwen3:8b` | Good runner-up; its grader passed one irrelevant passage and its verifier was inconsistent once |
+| `qwen2.5:7b` | Fastest; gave a partial answer and the verifier flagged a true claim |
+| `granite4.1:8b` | Grader too lenient (marks almost everything relevant), which defeats the corrective loop |
+| `qwen2.5:3b` / `qwen2.5:1.5b` | 3b works but grades weakly; 1.5b ignores the citation instructions |
 
 Any **OpenAI-compatible** local server works too (LM Studio, llama.cpp `llama-server`, vLLM):
 
@@ -154,7 +167,7 @@ All settings live in `src/config.py` and are read from the environment or `.env`
 | Variable | Default | Meaning |
 |---|---|---|
 | `CRAG_LLM_PROVIDER` | `ollama` | `ollama`, `openai` (any OpenAI-compatible local server) or `gemini` (hosted) |
-| `CRAG_LLM_MODEL` | `qwen2.5:7b` | model name as the server knows it |
+| `CRAG_LLM_MODEL` | `qwen3.5:9b` | model name as the server knows it |
 | `CRAG_LLM_BASE_URL` | provider default | `http://localhost:11434` (Ollama), `http://localhost:1234/v1` (openai) |
 | `CRAG_LLM_NUM_CTX` | 8192 | Ollama context window (its 2048 default would truncate the evidence) |
 | `CRAG_LLM_THINK` | false | Ollama "thinking" for qwen3 / qwen3.5 / deepseek-r1 (much slower per call); unset = model default |

@@ -72,7 +72,7 @@ class Settings(BaseSettings):
     # "openai"  any OpenAI-compatible local server: LM Studio, llama.cpp, vLLM…
     # "gemini"  hosted Google Gemini (needs GEMINI_API_KEY; optional dependency)
     llm_provider: Literal["ollama", "openai", "gemini"] = "ollama"
-    llm_model: str = "qwen2.5:7b"
+    llm_model: str = "qwen3.5:9b"  # see README "Choosing a model"
     llm_base_url: str | None = None  # None = provider default (see llm_factory.DEFAULT_BASE_URLS)
     llm_num_ctx: int = Field(8192, ge=2048)  # Ollama context window; its 2048 default truncates evidence
     # Ollama "thinking" (qwen3, qwen3.5, deepseek-r1…): off by default. Thinking multiplies
