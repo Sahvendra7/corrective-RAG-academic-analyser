@@ -152,12 +152,14 @@ class NotebookDB:
         )
         return self.get_note(n_id)  # type: ignore[return-value]
 
-    def append_note(self, note_id: str, text: str) -> dict | None:
-        self._write_note(
-            "UPDATE notes SET body=body || char(10) || char(10) || ?, updated_at=? WHERE id=?",
+    def append_note(self, note_id: str, text: str, *, only_if_unedited: bool = False) -> dict | None:
+        guard = " AND user_edited=0 AND deleted_at IS NULL" if only_if_unedited else ""
+        if not self._write_note(
+            f"UPDATE notes SET body=body || char(10) || char(10) || ?, updated_at=? WHERE id=?{guard}",
             (text, _now(), note_id),
-        )
-        return self.get_note(note_id)  # type: ignore[return-value]
+        ):
+            return None
+        return self.get_note(note_id)
 
     def edit_note(self, note_id, *, title=None, body=None, pinned=None) -> dict | None:
         sets, args = [], []

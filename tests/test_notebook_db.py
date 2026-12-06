@@ -101,3 +101,10 @@ def test_fail_orphans_marks_cited_answers_without_events(notebook_db):
 def test_export_markdown_links_papers():
     md = export_markdown([{"title": "T", "body": "B", "paper_ids": ["2401.00001"]}])
     assert "## T" in md and "[2401.00001](https://arxiv.org/abs/2401.00001)" in md
+
+
+def test_append_guard_is_atomic(notebook_db):
+    n = notebook_db.create_note("A", "body", [], None, None)
+    notebook_db._write_note("UPDATE notes SET user_edited=1 WHERE id=?", (n["id"],))
+    assert notebook_db.append_note(n["id"], "x", only_if_unedited=True) is None
+    assert notebook_db.get_note(n["id"])["body"] == "body"

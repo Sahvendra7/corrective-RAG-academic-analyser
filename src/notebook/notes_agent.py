@@ -154,9 +154,8 @@ def _make_tools(db, ctx: NoteContext, index, out: dict) -> dict[str, StructuredT
             raise _Rejected("error: note not found")
         if note["user_edited"]:
             raise _Rejected("refused: the user edited this note; create a new note instead")
-        # shortcut: check-then-append is not atomic; a user edit landing between them is the residual race, fix with a SQL-level user_edited=0 guard
-        if db.append_note(note_id, append) is None:
-            raise _Rejected("error: note not found")
+        if db.append_note(note_id, append, only_if_unedited=True) is None:  # atomic: a concurrent user edit wins
+            raise _Rejected("refused: the user edited this note; create a new note instead")
         out["decision"] = ("update", reason, note_id)
         return f"updated note {note_id}"
 
