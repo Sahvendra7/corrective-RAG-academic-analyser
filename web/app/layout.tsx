@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Instrument_Sans, Newsreader } from "next/font/google";
 import "./globals.css";
+import { Providers } from "./providers";
 
 const sans = Instrument_Sans({ variable: "--font-sans", subsets: ["latin"] });
 const serif = Newsreader({ variable: "--font-serif", subsets: ["latin"] });
@@ -13,7 +14,9 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className={`${sans.variable} ${serif.variable} h-full antialiased`}>
-      <body className="h-full bg-ink text-paper">{children}</body>
+      <body className="h-full overflow-hidden bg-ink text-paper">
+        <Providers>{children}</Providers>
+      </body>
     </html>
   );
 }
