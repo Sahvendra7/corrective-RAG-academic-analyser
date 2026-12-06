@@ -160,6 +160,7 @@ class FAISSStore:
         self._rows_by_paper: dict[str, list[int]] = {}
         self._row_by_id: dict[str, int] = {}
         self._lock = threading.Lock()
+        self.lexical: Any = None  # LexicalIndex when Settings.hybrid_search is on
         if load_existing:
             if (self.index_dir / "manifest.json").exists():
                 self.load()
@@ -229,6 +230,11 @@ class FAISSStore:
         for row, chunk in enumerate(chunks):
             self._rows_by_paper.setdefault(chunk["arxiv_id"], []).append(row)
         self._row_by_id = {c["chunk_id"]: row for row, c in enumerate(chunks)}
+        self.lexical = None
+        if config.get_settings().hybrid_search:
+            from src.vectorstore.lexical import LexicalIndex
+
+            self.lexical = LexicalIndex([c["text"] for c in chunks])
         logger.info("Loaded index: %d vectors, %d papers (%s)", index.ntotal, len(self._rows_by_paper), manifest["embedding_model"])
 
     # ── Search ────────────────────────────────────────────────────────────────
@@ -276,23 +282,37 @@ class FAISSStore:
         exclude_ids = exclude_ids or set()
         with self._lock:
             vector = self.embedder.encode([query])
-        fetch = min(top_k + len(exclude_ids) + 10, len(allowed) if allowed is not None else self.index.ntotal)
+        fetch = top_k + len(exclude_ids) + 10
+        if self.lexical is not None:
+            fetch = max(fetch, config.get_settings().hybrid_candidates)
+        fetch = min(fetch, len(allowed) if allowed is not None else self.index.ntotal)
         params = None
         if allowed is not None:
             params = faiss.SearchParameters(sel=faiss.IDSelectorBatch(np.asarray(allowed, dtype="int64")))
         scores, rows = self.index.search(vector, fetch, params=params)
+        dense = {row: float(score) for score, row in zip(scores[0].tolist(), rows[0].tolist()) if row >= 0}
+
+        fused: dict[int, float] | None = None
+        order = list(dense)
+        if self.lexical is not None:
+            from src.vectorstore.lexical import rrf_scores
+
+            fused = rrf_scores(order, self.lexical.rank(query, fetch, allowed))
+            order = sorted(fused, key=lambda r: -fused[r])
 
         results: list[dict[str, Any]] = []
         seen_hashes: set[str] = set()
-        for score, row in zip(scores[0].tolist(), rows[0].tolist()):
-            if row < 0:
-                continue
+        for row in order:
             chunk = self.chunks[row]
             key = chunk.get("content_hash") or chunk["text"]
             if chunk["chunk_id"] in exclude_ids or key in seen_hashes:
                 continue
             seen_hashes.add(key)
-            results.append({**chunk, "score": round(float(score), 4)})
+            score = round(dense[row], 4) if row in dense else None  # None: found by keywords only
+            result = {**chunk, "score": score}
+            if fused is not None:
+                result["rrf_score"] = round(fused[row], 5)
+            results.append(result)
             if len(results) >= top_k:
                 break
         return results

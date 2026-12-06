@@ -101,6 +101,8 @@ class Settings(BaseSettings):
 
     # ── Retrieval ─────────────────────────────────────────────────────────────
     top_k: int = Field(5, ge=1, le=50)  # passages retrieved per attempt
+    hybrid_search: bool = True  # fuse dense and TF-IDF rankings (reciprocal rank fusion)
+    hybrid_candidates: int = Field(50, ge=1, le=500)  # candidates per ranking before fusion
 
     # ── Corrective policy ─────────────────────────────────────────────────────
     max_rewrites: int = Field(2, ge=0, le=5)  # query rewrites before web fallback

@@ -50,7 +50,7 @@ def to_document(result: dict) -> Document:
         chunk_id=result["chunk_id"],
         arxiv_id=result.get("arxiv_id", ""),
         text=result["text"],
-        score=float(result.get("score", 0.0)),
+        score=result.get("score"),  # None when only keyword search found the chunk
         title=result.get("title", ""),
         authors=list(result.get("authors") or []),
         published=result.get("published", ""),

@@ -101,6 +101,8 @@ class Config:
     name: str
     description: str
     delivered_chars: int
+    hybrid: bool = False  # fuse dense and TF-IDF rankings (Settings.hybrid_search)
+    live_index: bool = False  # use Settings.index_dir instead of data/benchmark/<name>
 
 
 def evaluate(
@@ -183,6 +185,8 @@ CONFIGS = {
     "v02_text": Config("v02_text", "new chunker on the v0.1 .txt files (no PDFs), contextual headers", 0),
     "v02_pdf": Config("v02_pdf", "structured PDF parse + new chunker, contextual headers", 0),
     "v02_pdf_noheader": Config("v02_pdf_noheader", "structured PDF parse + new chunker, no contextual headers", 0),
+    "live_dense": Config("live_dense", "the live index (data/index), dense search only", 0, live_index=True),
+    "live_hybrid": Config("live_hybrid", "the live index, dense + TF-IDF fused by RRF", 0, hybrid=True, live_index=True),
 }
 
 
@@ -217,9 +221,15 @@ def run(names: list[str], dataset_path: Path = DATASET) -> dict[str, Any]:
         "configs": {},
     }
     for name in names:
-        store = FAISSStore(index_dir=BENCH_DIR / name)
-        store.search("warm-up query", top_k=1)
         cfg = CONFIGS[name]
+        settings = config.get_settings()
+        hybrid_before = settings.hybrid_search
+        settings.hybrid_search = cfg.hybrid  # read once, when the store loads
+        try:
+            store = FAISSStore(index_dir=settings.index_dir if cfg.live_index else BENCH_DIR / name)
+        finally:
+            settings.hybrid_search = hybrid_before
+        store.search("warm-up query", top_k=1)
         result = evaluate(dataset, lambda q, k: store.search(q, top_k=k), cfg.delivered_chars or max_chars)
         report["configs"][name] = {
             "description": cfg.description,
@@ -273,7 +283,7 @@ def main() -> None:
     ap.add_argument("--out", type=Path, default=config.REPORTS_DIR / "retrieval_benchmark.json")
     args = ap.parse_args()
     if args.build:
-        build_benchmark_indexes(args.configs)
+        build_benchmark_indexes([n for n in args.configs if not CONFIGS[n].live_index])
     report = run(args.configs)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(report, indent=2), encoding="utf-8")

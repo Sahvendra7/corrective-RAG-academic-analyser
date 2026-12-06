@@ -55,7 +55,7 @@ class Document(TypedDict, total=False):
     chunk_id: str
     arxiv_id: str  # "" for web results
     text: str
-    score: float  # cosine similarity (local) or Tavily score (web); not a probability
+    score: float | None  # cosine similarity (local; None if found by keywords only) or Tavily score (web)
     title: str
     authors: list[str]
     published: str
