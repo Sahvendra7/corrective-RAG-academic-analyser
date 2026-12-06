@@ -107,3 +107,31 @@ def test_response_text_strips_reasoning():
     assert llm_factory.response_text("<think>hmm\nlet me see</think>\nThe answer [1].") == "The answer [1]."
     assert llm_factory.response_text("<think>never closed") == ""
     assert llm_factory.response_text([{"text": "a"}, {"text": "b"}]) == "ab"
+
+
+def test_deadline_transport_ends_a_slow_stream():
+    """A server that keeps trickling tokens must not outlive the deadline (the read timeout never fires)."""
+    import time
+
+    import httpx
+
+    def trickle():
+        for _ in range(50):
+            time.sleep(0.05)
+            yield b'{"message": {"content": "x"}}\n'
+
+    inner = httpx.MockTransport(lambda req: httpx.Response(200, content=trickle()))
+    client = httpx.Client(transport=llm_factory.DeadlineTransport(0.3, inner=inner))
+    started = time.monotonic()
+    with pytest.raises(httpx.ReadTimeout), client.stream("POST", "http://llm/api/chat") as resp:
+        for _ in resp.iter_bytes():
+            pass
+    assert time.monotonic() - started < 1.0
+
+
+def test_deadline_transport_passes_a_fast_response():
+    import httpx
+
+    inner = httpx.MockTransport(lambda req: httpx.Response(200, content=b"ok"))
+    client = httpx.Client(transport=llm_factory.DeadlineTransport(5.0, inner=inner))
+    assert client.post("http://llm/api/chat").content == b"ok"

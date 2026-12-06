@@ -109,6 +109,44 @@ def status() -> str | None:
     return reason
 
 
+class DeadlineTransport:
+    """httpx transport that ends a request ``deadline_s`` after it starts.
+
+    httpx's ``timeout`` is per read, and Ollama streams tokens, so a model that
+    keeps trickling tokens (a Mac deep in swap) never trips it: one verifier call
+    ran for 85 minutes. Raising mid-stream closes the connection, and Ollama
+    stops generating when the client disconnects.
+    """
+
+    def __init__(self, deadline_s: float, inner: Any = None) -> None:
+        import httpx
+
+        self.deadline_s = deadline_s
+        self.inner = inner or httpx.HTTPTransport()
+
+    def handle_request(self, request: Any) -> Any:
+        import httpx
+
+        deadline = time.monotonic() + self.deadline_s
+        response = self.inner.handle_request(request)
+        body, limit = response.stream, self.deadline_s
+
+        class Guarded(httpx.SyncByteStream):
+            def __iter__(self) -> Iterator[bytes]:
+                for chunk in body:
+                    if time.monotonic() > deadline:
+                        raise httpx.ReadTimeout(f"LLM call exceeded {limit:.0f} s", request=request)
+                    yield chunk
+
+            def close(self) -> None:
+                body.close()
+
+        return httpx.Response(response.status_code, headers=response.headers, stream=Guarded(), extensions=response.extensions)
+
+    def close(self) -> None:
+        self.inner.close()
+
+
 def _build(temperature: float) -> Any:
     settings = config.get_settings()
     reason = status()
@@ -126,6 +164,7 @@ def _build(temperature: float) -> Any:
             num_ctx=settings.llm_num_ctx,
             reasoning=settings.llm_think,  # True/False = Ollama `think`; the trace goes to additional_kwargs
             client_kwargs={"timeout": settings.llm_timeout_s},
+            sync_client_kwargs={"transport": DeadlineTransport(settings.llm_timeout_s)},  # graph nodes call the sync client
         )
     elif provider == "openai":
         llm = _local_openai_chat(settings, temperature)

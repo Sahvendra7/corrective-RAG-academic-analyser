@@ -179,7 +179,7 @@ All settings live in `src/config.py` and are read from the environment or `.env`
 | `CRAG_LLM_API_KEY` | – | only if your OpenAI-compatible server requires one |
 | `GEMINI_API_KEY` | – | only for `CRAG_LLM_PROVIDER=gemini` |
 | `TAVILY_API_KEY` | – | enables the web-search fallback |
-| `CRAG_LLM_TIMEOUT_S` / `CRAG_LLM_MAX_RETRIES` | 120 / 2 | per-call timeout and retries on transient errors (raise the timeout for large models on CPU) |
+| `CRAG_LLM_TIMEOUT_S` / `CRAG_LLM_MAX_RETRIES` | 120 / 2 | per-call timeout (with Ollama, a hard limit on the whole streamed answer) and retries on transient errors (raise the timeout for large models on CPU) |
 | `CRAG_EMBEDDING_MODEL` | `sentence-transformers/all-MiniLM-L6-v2` | `hashing` = offline test embedder |
 | `CRAG_CHUNK_MAX_WORDS` / `_OVERLAP_WORDS` / `_MIN_WORDS` | 170 / 30 / 25 | chunk sizing (fits MiniLM's 256-token window) |
 | `CRAG_INDEX_REFERENCES` | false | index bibliography sections |
