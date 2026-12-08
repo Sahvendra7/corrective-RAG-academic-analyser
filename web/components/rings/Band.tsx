@@ -21,7 +21,7 @@ export function bandParts(size: number): BandParts {
   const N = Math.round(Math.min(40, Math.max(12, size / 3.2)));
   const facets: Facet[] = [];
   const wall = (rad: number, bg: string, inward: boolean) => {
-    const w = 2 * rad * Math.tan(Math.PI / N) * 1.04;
+    const w = +(2 * rad * Math.tan(Math.PI / N) * 1.04).toFixed(3); // rounded: server and browser trig differ in the last digit
     for (let i = 0; i < N; i++) {
       const a = (i * 360) / N;
       const shade = (0.45 * (1 - (0.5 + 0.5 * Math.cos(((a - 210) * Math.PI) / 180)))).toFixed(2); // key light, upper left
@@ -42,7 +42,8 @@ export function bandParts(size: number): BandParts {
   wall(r, INNER, true);
   const ticks = Array.from({ length: 10 }, (_, i) => {
     const a = (i * Math.PI) / 5;
-    return `<line x1="${41.5 * Math.cos(a)}" y1="${41.5 * Math.sin(a)}" x2="${48.5 * Math.cos(a)}" y2="${48.5 * Math.sin(a)}"/>`;
+    const n = (v: number) => v.toFixed(2); // server and browser trig can differ in the last digit
+    return `<line x1="${n(41.5 * Math.cos(a))}" y1="${n(41.5 * Math.sin(a))}" x2="${n(48.5 * Math.cos(a))}" y2="${n(48.5 * Math.sin(a))}"/>`;
   }).join("");
   const faces: Face[] = [];
   if (size >= 40) faces.push({ z: 0, cls: "glow", html: `<circle r="45" fill="none" stroke="#ffb938" stroke-width="14"/>` });
@@ -57,6 +58,8 @@ export function bandParts(size: number): BandParts {
           `<g stroke="#5a3306" stroke-width="1.2" opacity=".55">${ticks}</g>`
         : ""),
   });
+  // the browser serialises innerHTML with explicit close tags; match it or hydration warns
+  for (const f of faces) f.html = f.html.replace(/<(\w+)([^>]*?)\s*\/>/g, "<$1$2></$1>");
   const parts = { facets, faces };
   cache.set(size, parts);
   return parts;
