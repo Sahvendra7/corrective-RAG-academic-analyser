@@ -5,7 +5,7 @@ Evidence selection (CRAG actions)
 --------------------------------
 * local retrieval **correct** (≥1 relevant passage) → relevant local passages, then ambiguous
   ones up to ``max_evidence_docs`` (on-topic context raises recall; relevant ones come first)
-* otherwise → ambiguous local passages + relevant/ambiguous web passages
+* otherwise → ambiguous local passages scoring at least ``min_ambiguous_rerank_score`` + relevant/ambiguous web passages
 * no usable web results (web off, failed or unhelpful) → ambiguous local passages alone, with
   the ``PARTIAL_EVIDENCE`` warning; abstaining here discarded on-topic passages that held the answer
 * grader failed → the retrieved passages, flagged as unverified
@@ -103,7 +103,15 @@ def select_evidence(state: CRAGState) -> list[Document]:
             [d for d in web if d.get("grade") in (GRADE_RELEVANT, GRADE_AMBIGUOUS)],
             key=lambda d: d.get("grade") != GRADE_RELEVANT,
         )
-        chosen = [d for d in local if d.get("grade") == GRADE_AMBIGUOUS] + usable_web
+        # The score floor keeps out passages that only share a word with the question ("NBA" in an
+        # LLM example), so off-topic questions still abstain.
+        on_topic = [
+            d
+            for d in local
+            if d.get("grade") == GRADE_AMBIGUOUS
+            and (d.get("rerank_score") is None or d["rerank_score"] >= settings.min_ambiguous_rerank_score)
+        ]
+        chosen = on_topic + usable_web
     return [d for d in chosen if d.get("grade") != GRADE_IRRELEVANT][: settings.max_evidence_docs]
 
 

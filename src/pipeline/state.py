@@ -56,6 +56,7 @@ class Document(TypedDict, total=False):
     arxiv_id: str  # "" for web results
     text: str
     score: float | None  # cosine similarity (local; None if found by keywords only) or Tavily score (web)
+    rerank_score: float | None  # cross-encoder score against the query that found it; None if not reranked
     title: str
     authors: list[str]
     published: str

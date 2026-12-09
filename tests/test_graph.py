@@ -51,6 +51,14 @@ def test_ambiguous_loop_is_bounded_and_never_duplicates(tiny_store, fake_llm, se
     assert PARTIAL_EVIDENCE in state["warnings"]
 
 
+def test_ambiguous_passages_below_the_rerank_floor_are_not_evidence():
+    doc = lambda i, s, g="ambiguous": {"chunk_id": str(i), "grade": g, "source": "faiss", "rerank_score": s}
+    ids = lambda docs: [d["chunk_id"] for d in select_evidence({"documents": docs})]
+    assert ids([doc(1, 1.5), doc(2, -8.0), doc(3, None)]) == ["1", "3"]  # None: not reranked
+    assert ids([doc(1, -8.0), doc(2, -9.0)]) == []  # off-topic question: abstain
+    assert ids([doc(1, 2.0, "relevant"), doc(2, -8.0)]) == ["1", "2"]  # the floor is for the fallback only
+
+
 def test_relevant_passages_come_first_with_ambiguous_neighbours(settings_env):
     settings_env.setenv("CRAG_MAX_EVIDENCE_DOCS", "3")
     get_settings.cache_clear()

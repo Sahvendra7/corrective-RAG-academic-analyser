@@ -105,6 +105,10 @@ class Settings(BaseSettings):
     hybrid_candidates: int = Field(50, ge=1, le=500)  # candidates per ranking before fusion
     rerank_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"  # "" = off
     rerank_candidates: int = Field(30, ge=1, le=200)  # fused candidates the cross-encoder reorders
+    # With no relevant passage, ambiguous ones scoring below this are not used as evidence. On the
+    # bge-small index every one of the 51 benchmark questions has a passage above -0.2; off-topic
+    # questions stay below -3.9. Scores are specific to rerank_model.
+    min_ambiguous_rerank_score: float = -2.0
 
     # ── Corrective policy ─────────────────────────────────────────────────────
     max_rewrites: int = Field(2, ge=0, le=5)  # query rewrites before web fallback
