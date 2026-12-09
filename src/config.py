@@ -160,12 +160,6 @@ def get_settings() -> Settings:
     return Settings()
 
 
-def results_csv_path(mode: str, model: str | None = None) -> Path:
-    """Answer-evaluation CSV for ``mode`` ("crag"/"naive") and model (default: the configured one)."""
-    slug = (model or get_settings().llm_model).replace(":", "-").replace(".", "-").replace("/", "-")
-    return PROCESSED_DIR / f"evaluation_results_{mode}_{slug}.csv"
-
-
 def setup_dirs() -> None:
     """Ensure data directories exist. Must be called explicitly by entry points."""
     for directory in [DATA_DIR, RAW_DIR, PROCESSED_DIR, TEXT_DIR, CHUNK_DIR, STRUCTURED_DIR, INDEX_DIR]:

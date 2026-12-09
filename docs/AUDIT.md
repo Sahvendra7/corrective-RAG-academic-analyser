@@ -1,5 +1,10 @@
 # Audit — corrective-RAG-academic-analyser
 
+> **2026-12-09:** the v0.1 evaluation scripts this document cites (`evaluation.py`, `graph_naive.py`,
+> `ragas_only_evaluation.py`, `run_eval.py`, `visualisation.py`), their Gemini CSVs and `data/plots/` were
+> removed. The replacement is `src/evaluation/ragas_eval.py`; current results are in
+> `reports/ragas_qwen3-5-9b.md`. References below describe the repository as it was audited.
+
 This document has two parts:
 
 * **Part 1 — Status (revision 2).** What was verified, fixed, measured and what remains, with the
