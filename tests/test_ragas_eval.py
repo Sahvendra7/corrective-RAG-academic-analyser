@@ -49,7 +49,7 @@ def test_report_has_paired_section_and_earlier_rows():
     crag = [_row("a", True, 0.9), _row("b", False, None)]
     naive = [_row("a", True, 0.7), _row("b", True, 0.2)]
     md = to_markdown("m", {"naive": naive, "crag": crag})
-    assert "## Questions both answered (1)" in md
+    assert "## Questions all runs answered (1)" in md
     assert "| CRAG | 1/2 | 0.900" in md and "| Naive RAG | 2/2 | 0.450" in md
     assert "| CRAG (v0.1) | 50/50 | 0.918 | 0.675 | 0.482 | n/a" in md
 

@@ -138,6 +138,7 @@ def settings_env(monkeypatch, tmp_path):
     for key in ("GEMINI_API_KEY", "TAVILY_API_KEY", "CRAG_GEMINI_API_KEY", "CRAG_TAVILY_API_KEY"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("CRAG_EMBEDDING_MODEL", "hashing")
+    monkeypatch.setenv("CRAG_RERANK_MODEL", "")  # no model download in tests
     monkeypatch.setenv("CRAG_INDEX_DIR", str(tmp_path / "index"))
     monkeypatch.setenv("CRAG_APP_DB", str(tmp_path / "app.db"))
     # No local LLM server in tests: point at a closed port so the probe fails fast.

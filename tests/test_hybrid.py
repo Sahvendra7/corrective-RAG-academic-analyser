@@ -97,3 +97,31 @@ def test_bge_queries_get_the_instruction_and_documents_do_not():
     minilm._model = FakeModel()
     minilm.encode_query(["q"])
     assert seen[-1] == ["q"]
+
+
+def test_reranker_reorders_a_wider_pool_then_cuts_to_top_k(const_store, settings_env, monkeypatch):
+    import src.vectorstore.reranker as reranker
+
+    settings_env.setenv("CRAG_RERANK_MODEL", "fake")
+    get_settings.cache_clear()
+    plain = const_store.search("QM9", top_k=5, rerank=False)
+    last = plain[-1]
+    assert len(plain) > 1
+    monkeypatch.setattr(reranker, "rerank_scores", lambda m, q, texts: [float(t == last["text"]) for t in texts])
+    assert [r["chunk_id"] for r in const_store.search("QM9", top_k=1)] == [last["chunk_id"]]
+    excluded = const_store.search("QM9", top_k=5, exclude_ids={last["chunk_id"]})
+    assert last["chunk_id"] not in [r["chunk_id"] for r in excluded]
+
+
+def test_reranker_failure_keeps_the_retrieval_order(const_store, settings_env, monkeypatch):
+    import src.vectorstore.reranker as reranker
+
+    settings_env.setenv("CRAG_RERANK_MODEL", "fake")
+    get_settings.cache_clear()
+
+    def broken(name):
+        raise OSError("not downloaded")
+
+    monkeypatch.setattr(reranker, "_load", broken)
+    ids = [r["chunk_id"] for r in const_store.search("QM9", top_k=3)]
+    assert ids == [r["chunk_id"] for r in const_store.search("QM9", top_k=3, rerank=False)]

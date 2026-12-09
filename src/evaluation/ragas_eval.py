@@ -4,9 +4,10 @@ RAGAS-style evaluation of the CRAG pipeline against a naive RAG baseline.
 Replaces the v0.1 scripts (``evaluation.py``, ``graph_naive.py``, ``ragas_only_evaluation.py``,
 ``run_eval.py``, ``visualisation.py``). What changed and why:
 
-* **Fair baseline.** Naive RAG uses the same retriever (hybrid search), ``top_k``, passage
-  cut and generator model as CRAG, with a plain "answer from the context" prompt and no
-  grading, rewriting, web search or verification.
+* **Fair baselines.** Naive RAG uses the same hybrid search, ``top_k``, passage cut and
+  generator model as CRAG, with a plain "answer from the context" prompt and no grading,
+  rewriting, web search or verification. ``naive-rerank`` adds CRAG's reranker, which
+  separates what the reranker contributes from what the corrective steps contribute.
 * **What CRAG is scored on.** The answer without the appended source list (``answer_text``)
   and the evidence passages its generator was given, not every retrieved passage.
 * **The four RAGAS metrics, implemented here** with RAGAS's definitions:
@@ -31,7 +32,7 @@ different models are not comparable, so the v0.1 Gemini numbers are shown for co
 
 Usage::
 
-    python -m src.evaluation.ragas_eval [--limit N] [--modes naive crag] [--skip-answers] [--skip-scores]
+    python -m src.evaluation.ragas_eval [--limit N] [--modes naive naive-rerank crag] [--skip-answers] [--skip-scores]
 """
 
 from __future__ import annotations
@@ -55,6 +56,7 @@ logger = logging.getLogger(__name__)
 
 DATASET = config.PROCESSED_DIR / "eval_dataset.json"
 REPORTS_DIR = config.PROJECT_ROOT / "reports"
+NAMES = {"naive": "Naive RAG", "naive-rerank": "Naive RAG + reranker", "crag": "CRAG"}
 METRICS = ("faithfulness", "answer_relevancy", "context_precision", "context_recall")
 # v0.1 pipeline (MiniLM, top-2, no hybrid search), Gemini 3.1 Flash Lite as generator and judge,
 # 50 questions, context precision over the first 3 passages only; frozen from the retired CSVs.
@@ -90,7 +92,7 @@ def crag_row(item: dict, state: dict, seconds: float) -> dict[str, Any]:
     }
 
 
-def naive_answer(item: dict) -> dict[str, Any]:
+def naive_answer(item: dict, rerank: bool) -> dict[str, Any]:
     from langchain_core.messages import HumanMessage, SystemMessage
 
     from src.pipeline.llm_factory import get_generator_llm, response_text
@@ -98,7 +100,7 @@ def naive_answer(item: dict) -> dict[str, Any]:
 
     settings = config.get_settings()
     start = time.perf_counter()
-    docs = get_store().search(item["question"], top_k=settings.top_k)
+    docs = get_store().search(item["question"], top_k=settings.top_k, rerank=rerank)
     contexts = [d.get("text", "")[: settings.max_evidence_chars] for d in docs]
     context = "\n\n".join(f"[{i}] {c}" for i, c in enumerate(contexts, 1))
     try:
@@ -144,7 +146,7 @@ def answer_all(mode: str, items: list[dict], path: Path) -> None:
             start = time.perf_counter()
             row = crag_row(item, run_query(item["question"]), time.perf_counter() - start)
         else:
-            row = naive_answer(item)
+            row = naive_answer(item, rerank=mode == "naive-rerank")
         rows.append(row)
         _save(path, rows)
         print(f"  {mode} answer {i}/{len(items)} answered={row['answered']} {row['seconds']:.0f}s", flush=True)
@@ -322,9 +324,9 @@ def _f(x: Any, pct: bool = False) -> str:
 
 
 def to_markdown(model: str, results: dict[str, list[dict]], earlier: dict[str, dict] = EARLIER) -> str:
-    names = {"crag": "CRAG", "naive": "Naive RAG"}
+    names = NAMES
     both = None
-    if len(results) == 2:
+    if len(results) > 1:
         both = set.intersection(*({r["question"] for r in rows if r["answered"]} for rows in results.values()))
     head = "| run | answered | " + " | ".join(m.replace("_", " ") for m in METRICS) + " | gold paper in contexts | gold paper cited | web search | p50 s |"
     sep = "|---" * (len(METRICS) + 6) + "|"
@@ -351,7 +353,7 @@ def to_markdown(model: str, results: dict[str, list[dict]], earlier: dict[str, d
     ]
     out += [line(names[m], summarise(rows)) for m, rows in results.items()]
     if both is not None:
-        out += ["", f"## Questions both answered ({len(both)})", "", head, sep]
+        out += ["", f"## Questions all runs answered ({len(both)})", "", head, sep]
         out += [line(names[m], summarise(rows, both)) for m, rows in results.items()]
     prior = [(m, s) for m, s in earlier.items() if s]
     if prior:
@@ -371,7 +373,7 @@ def to_markdown(model: str, results: dict[str, list[dict]], earlier: dict[str, d
 def main() -> None:
     ap = argparse.ArgumentParser(description="RAGAS evaluation: CRAG vs naive RAG")
     ap.add_argument("--limit", type=int, default=None, help="first N questions only")
-    ap.add_argument("--modes", nargs="+", choices=("naive", "crag"), default=["naive", "crag"])
+    ap.add_argument("--modes", nargs="+", choices=tuple(NAMES), default=["naive", "naive-rerank", "crag"])
     ap.add_argument("--skip-answers", action="store_true")
     ap.add_argument("--skip-scores", action="store_true")
     args = ap.parse_args()
@@ -383,7 +385,7 @@ def main() -> None:
     model = config.get_settings().llm_model
     items = json.loads(DATASET.read_text(encoding="utf-8"))[: args.limit]
     REPORTS_DIR.mkdir(exist_ok=True)
-    paths = {m: REPORTS_DIR / f"ragas_{model_slug(model)}_{m}.jsonl" for m in ("naive", "crag")}
+    paths = {m: REPORTS_DIR / f"ragas_{model_slug(model)}_{m}.jsonl" for m in NAMES}
     for mode in args.modes:
         if not args.skip_answers:
             answer_all(mode, items, paths[mode])
