@@ -3,8 +3,11 @@ Generator: writes the answer from the selected evidence.
 
 Evidence selection (CRAG actions)
 --------------------------------
-* local retrieval **correct** (≥1 relevant passage) → relevant local passages only
+* local retrieval **correct** (≥1 relevant passage) → relevant local passages, then ambiguous
+  ones up to ``max_evidence_docs`` (on-topic context raises recall; relevant ones come first)
 * otherwise → ambiguous local passages + relevant/ambiguous web passages
+* no usable web results (web off, failed or unhelpful) → ambiguous local passages alone, with
+  the ``PARTIAL_EVIDENCE`` warning; abstaining here discarded on-topic passages that held the answer
 * grader failed → the retrieved passages, flagged as unverified
 
 With no evidence the node **abstains** with a fixed message and makes no LLM
@@ -53,6 +56,7 @@ ABSTAIN_MESSAGE = (
 )
 GENERATION_FAILED = "The answer could not be generated because the language model call failed."
 NO_CITATIONS = "The answer contains no citations; treat it as unsupported."
+PARTIAL_EVIDENCE = "No passage clearly answers the question; the answer uses passages that are only on topic."
 
 GENERATOR_SYSTEM_PROMPT = f"""You are a research assistant answering questions about machine-learning papers.
 
@@ -89,18 +93,17 @@ def select_evidence(state: CRAGState) -> list[Document]:
     web = [d for d in docs if is_web(d)]
     relevant = [d for d in local if d.get("grade") == GRADE_RELEVANT]
     if relevant:
-        chosen = relevant
+        chosen = relevant + [d for d in local if d.get("grade") == GRADE_AMBIGUOUS]
     elif state.get("grader_failed"):
         chosen = [d for d in local if d.get("grade") in (GRADE_UNGRADED, GRADE_AMBIGUOUS, GRADE_RELEVANT)]
     else:
-        # Ambiguous paper passages are on topic but do not answer the question. Alone they only
-        # produced "the sources do not contain the answer" after two LLM calls, so abstain instead;
-        # alongside usable web results (CRAG's "ambiguous" action) they still add context.
+        # CRAG's "ambiguous" action: on-topic paper passages plus usable web results; without
+        # usable web results the ambiguous passages alone (generator_node adds PARTIAL_EVIDENCE).
         usable_web = sorted(
             [d for d in web if d.get("grade") in (GRADE_RELEVANT, GRADE_AMBIGUOUS)],
             key=lambda d: d.get("grade") != GRADE_RELEVANT,
         )
-        chosen = [d for d in local if d.get("grade") == GRADE_AMBIGUOUS] + usable_web if usable_web else []
+        chosen = [d for d in local if d.get("grade") == GRADE_AMBIGUOUS] + usable_web
     return [d for d in chosen if d.get("grade") != GRADE_IRRELEVANT][: settings.max_evidence_docs]
 
 
@@ -139,6 +142,9 @@ def generator_node(state: CRAGState) -> dict:
             "generation_ms": 0.0,
             "trace": trace_entry(state, "generator", started, "abstained: no usable evidence"),
         }
+
+    if all(d.get("grade") == GRADE_AMBIGUOUS and not is_web(d) for d in evidence) and PARTIAL_EVIDENCE not in warnings:
+        warnings.append(PARTIAL_EVIDENCE)
 
     # A second visit after the verifier listed unsupported claims is a regeneration.
     feedback = state.get("grounding", {}).get("unsupported_claims") if state.get("answer_text") else None
