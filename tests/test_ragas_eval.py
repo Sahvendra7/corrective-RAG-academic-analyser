@@ -41,7 +41,8 @@ def test_summarise_scores_answered_only_and_counts_unscored():
     assert s["faithfulness"] == 0.75 and s["context_recall"] == 1.0 and s["context_recall_unscored"] == 1
     assert abs(s["gold_in_contexts"] - 2 / 3) < 1e-9 and s["gold_cited"] == 0.5
     assert abs(s["web_rate"] - 1 / 3) < 1e-9 and s["p50_s"] == 2.0
-    assert summarise(rows, only={"a"})["faithfulness"] == 1.0
+    paired = summarise(rows, only={"a"})
+    assert paired["faithfulness"] == 1.0 and paired["n"] == paired["answered"] == 1
 
 
 def test_report_has_paired_section_and_earlier_rows():

@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-12-09 — RAGAS evaluation rewrite
+
+### Changed
+- `python -m src.evaluation.ragas_eval` replaces the v0.1 evaluation scripts. CRAG is compared with
+  a naive baseline on the same retriever, `top_k`, passage cut and generator, on faithfulness,
+  answer relevancy, context precision (all passages) and context recall, implemented with RAGAS's
+  definitions and schema-constrained judge calls (the ragas library left rows unscored with a local
+  judge). Adds gold paper retrieved/cited, counts abstentions, compares on questions both answered,
+  and resumes per question.
+- qwen3.5:9b, 51 questions, naive vs CRAG: faithfulness 0.961 / 0.958, relevancy 0.768 / 0.791,
+  context precision 0.719 / 0.888, context recall 0.744 / 0.810, answered 51 / 49, p50 16 s / 71 s.
+
+### Removed
+- `evaluation.py`, `graph_naive.py`, `ragas_only_evaluation.py`, `run_eval.py`, `visualisation.py`,
+  the Gemini result CSVs, `data/plots/`, `config.results_csv_path`, and the `ragas`, `datasets`,
+  `pyarrow`, `langchain-community` and `pandas` dependencies.
+
 ## 2026-12-07 — research notebook
 
 ### Added

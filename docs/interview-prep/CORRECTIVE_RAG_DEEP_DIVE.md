@@ -4,6 +4,8 @@
 > `ragas_only_evaluation.py`, `run_eval.py`, `visualisation.py`), their Gemini CSVs and `data/plots/` were
 > removed. The replacement is `src/evaluation/ragas_eval.py`; current results are in
 > `reports/ragas_qwen3-5-9b.md`. References below describe the repository as it was audited.
+> With qwen3.5:9b on 51 questions, CRAG vs naive: faithfulness 0.958 vs 0.961, context precision
+> 0.888 vs 0.719, context recall 0.810 vs 0.744, 49 vs 51 answered, p50 71 s vs 16 s.
 
 > **Audience:** you, the author, preparing to explain and defend this project in an *AI Agent Engineer Intern* interview.
 > **Method:** every statement below was derived from reading the repository at the commit named in §0. Nothing here was executed against Gemini, Tavily or the network (see §0.4 for what was and was not run).

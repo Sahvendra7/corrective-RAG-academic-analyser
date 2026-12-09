@@ -325,12 +325,35 @@ average 0.24 rejected tool calls per turn (length and reason limits). Note recal
 found in notes by 5-gram overlap) is 0 for both, which says more about the strict metric than the
 notes. Results are from one run.
 
-**LLM-judged answer evaluation** (uses the configured LLM as generator and judge): `src/evaluation/run_eval.py`,
-`graph_naive.py` (naive-RAG baseline using the same index and `top_k`) and
-`ragas_only_evaluation.py` (RAGAS faithfulness / answer relevancy / context precision over the
-saved CSVs). Result files are named after the model (`evaluation_results_<mode>_<model>.csv`). The
-`*_gemini-3-1-flash-lite.csv` files in `data/processed/` were produced by the v0.1 pipeline with
-Gemini; they have not been regenerated for the current pipeline or a local model.
+**RAGAS evaluation, CRAG vs naive RAG** (local LLM as generator and judge, ~5 h for both):
+
+```bash
+python -m src.evaluation.ragas_eval [--limit N] [--modes naive crag]   # writes reports/ragas_<model>.md
+```
+
+Runs the 51 questions in `data/processed/eval_dataset.json` through CRAG and through a naive
+baseline that uses the same retriever, `top_k`, passage cut and generator model (retrieve, then
+answer from the context; no grading, rewriting, web search or verification). It scores the four RAGAS
+metrics, implemented in the module with RAGAS's definitions and schema-constrained judge calls:
+faithfulness, answer relevancy, context precision and context recall. Gold paper retrieved and
+gold paper cited are scored without a judge. Abstentions are counted, not scored, and the report
+also compares the two on the questions both answered. Answers and scores are saved per question
+(`reports/ragas_<model>_{naive,crag}.jsonl`), so an interrupted run resumes.
+
+Results with qwen3.5:9b as generator and judge (`reports/ragas_qwen3-5-9b.md`, 2026-12-09):
+
+| run | answered | faithfulness | answer relevancy | context precision | context recall | gold paper retrieved | p50 |
+|---|---|---|---|---|---|---|---|
+| Naive RAG | 51/51 | 0.961 | 0.768 | 0.719 | 0.744 | 0.961 | 16 s |
+| CRAG | 49/51 | 0.958 | 0.791 | 0.888 | 0.810 | 0.922 | 71 s |
+
+On the 49 questions both answered, CRAG's context precision is 0.888 vs 0.748 and its recall
+0.810 vs 0.767, with faithfulness level (0.958 vs 0.959) and relevancy close (0.791 vs 0.782); it
+cites the gold paper in 96% of answers. The price is latency (about 4x) and 2 abstentions where
+the grader rejected every passage, including the gold paper's. Web search never ran: these
+questions are all answerable from the corpus. The v0.1 Gemini numbers (CRAG faithfulness 0.918 vs
+naive 0.961) came from a different judge, retrieval and context-precision cut, so they are listed
+in the report for context only.
 
 ## Project layout
 
@@ -344,7 +367,7 @@ src/
                           generator, hallucination)
   api/server.py           FastAPI app + SSE
   evaluation/             e2e_eval + golden.jsonl (end to end), retrieval_benchmark, grader_benchmark,
-                          run_eval / graph_naive / ragas (legacy, LLM-judged)
+                          ragas_eval (RAGAS metrics, CRAG vs naive), notes_eval
   notebook/               SQLite store (chats, notes, note history), recall, condense, notes_agent
 web/                      Next.js UI (app/, components/, components/rings/, lib/, tests/)
 tests/                    hermetic suite (+ opt-in network/LLM tests)

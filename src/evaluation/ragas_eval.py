@@ -300,7 +300,9 @@ def _mean(xs: list) -> float | None:
 
 def summarise(rows: list[dict], only: set[str] | None = None) -> dict[str, Any]:
     """Means over answered rows (restricted to questions in ``only`` when given)."""
-    answered = [r for r in rows if r["answered"] and (only is None or r["question"] in only)]
+    if only is not None:
+        rows = [r for r in rows if r["question"] in only]
+    answered = [r for r in rows if r["answered"]]
     out: dict[str, Any] = {"n": len(rows), "answered": sum(r["answered"] for r in rows), "scored_on": len(answered)}
     for m in METRICS:
         out[m] = _mean([r.get(m) for r in answered])
