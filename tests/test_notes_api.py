@@ -1,3 +1,4 @@
+# ruff: noqa: F811 - pytest fixtures imported below are also parameter names
 """Notes API: edits, pin, delete/restore, export, decisions and retry."""
 
 from __future__ import annotations
