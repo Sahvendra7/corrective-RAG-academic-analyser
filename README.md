@@ -12,9 +12,10 @@ search is used when the papers do not contain the answer. Answers cite the passa
 not written by the model, and a grounding check flags claims and numbers the sources do not support.
 When no usable evidence is found the system says so instead of answering.
 
-Retrieval fuses dense (bge-small) and keyword (TF-IDF) search; an answer the grounding check flags is
+Retrieval fuses dense (bge-small) and keyword (TF-IDF) search and reorders the results with a
+cross-encoder; an answer the grounding check flags is
 rewritten once without the unsupported claims. Every change is measured on a golden set: 12/12
-answerable questions answered with the gold paper cited, 6/6 unanswerable ones declined, on a
+answerable questions answered with the gold paper cited, 5/6 unanswerable ones declined (the sixth got an answer saying the sources do not cover it), on a
 16 GB M4 with `qwen3.5:9b` (see [Evaluation](#evaluation) and [`CHANGELOG.md`](CHANGELOG.md)).
 
 > A grounding check reduces, but does not eliminate, unsupported statements. Verify important
@@ -40,7 +41,7 @@ arXiv PDF ─► pdf_parser (reading order, headings, pages, de-hyphenation, hea
           ─► chunker    (≤170 words, section-bounded, sentence overlap, page range; bibliography dropped)
           ─► FAISS      (bge-small-en-v1.5, cosine; manifest-validated data/index/) + TF-IDF
 
-question ─► retriever (dense + TF-IDF, fused by RRF) ─► grader (1 batched LLM call)
+question ─► retriever (dense + TF-IDF, fused by RRF, reranked) ─► grader (1 batched LLM call)
               relevant ────────────────────────────────► generator ─► grounding check ─► answer
               ambiguous, rewrites left ─► rewriter ─► retriever (bounded by CRAG_MAX_REWRITES)
               otherwise ─► web search (Tavily, results graded) ─► generator
@@ -209,6 +210,8 @@ All settings live in `src/config.py` and are read from the environment or `.env`
 | `CRAG_CONTEXTUAL_HEADERS` | false | embed "title \| section" with each chunk (did not help on the benchmark) |
 | `CRAG_TOP_K` | 5 | passages retrieved per round |
 | `CRAG_HYBRID_SEARCH` / `CRAG_HYBRID_CANDIDATES` | true / 50 | fuse dense and TF-IDF keyword rankings by reciprocal rank fusion, over the top 50 of each. Paper hit@1 0.745 → 0.824, evidence recall@5 0.504 → 0.592, +5 ms per search (`reports/retrieval_hybrid.md`) |
+| `CRAG_RERANK_MODEL` / `CRAG_RERANK_CANDIDATES` | `cross-encoder/ms-marco-MiniLM-L-6-v2` / 30 | cross-encoder (88 MB, downloaded on first use) that reorders the top 30 fused passages; empty = off. Paper hit@5 0.961 → 1.000, evidence recall@5 0.651 → 0.697, search p50 84 → 522 ms (`reports/retrieval_rerank.md`) |
+| `CRAG_MIN_AMBIGUOUS_RERANK_SCORE` | -2.0 | with no relevant passage, on-topic ones scoring below this are not used (specific to the rerank model) |
 | `CRAG_MAX_REWRITES` | 2 | query rewrites before falling back to the web (0–5) |
 | `CRAG_MAX_REGENERATIONS` | 1 | rewrites of an answer the verifier flagged (0–2). On the golden set it halved the flag rate (4/12 → 2/12) at an unchanged median time (82 → 74 s) |
 | `CRAG_WEB_SEARCH_ENABLED` | true | global switch for Tavily |
@@ -285,11 +288,13 @@ resumes. Results, `qwen3.5:9b` on an M4 (16 GB), 2026-12-06:
 | + attribution rule (Task 2) | 12/12 | 4/6 | 0.75 | 0.75 | 4/12 | 82 / 178 |
 | + regenerate once from verifier feedback (Task 3) | 12/12 | 4/6 | 0.73 | 0.75 | 2/12 | 74 / 174 |
 | + hybrid search and bge-small (Task 4) | 12/12 | 3/6 | **0.96** | **1.00** | 4/12 | 101 / 215 |
-| + abstain when only off-topic passages remain (Task 5, current) | 12/12 | **6/6** | **0.96** | **1.00** | 6/12 | 83 / 174 |
+| + abstain when only off-topic passages remain (Task 5) | 12/12 | **6/6** | **0.96** | **1.00** | 6/12 | 83 / 174 |
+| + reranker, on-topic passages as evidence, score floor (current) | 12/12 | 5/6 | 0.79 | **1.00** | 4/12 | 58 / 96 |
 
-Per-run reports are `reports/e2e_qwen3-5-9b_{baseline,task2,task3,task4}.md` and `reports/e2e_qwen3-5-9b.md`.
+Per-run reports are `reports/e2e_qwen3-5-9b_{baseline,task2,task3,task4,task5}.md` and `reports/e2e_qwen3-5-9b.md`.
 The flag count moves by 2–4 between runs of the same answers (the verifier is an LLM at temperature 0
-on a 9B model), so read it as a trend over runs, not per row.
+on a 9B model), so read it as a trend over runs, not per row. Citation precision fell because CRAG now also cites
+on-topic passages from other papers; without the score floor, only 3/6 unanswerable questions were refused.
 
 **Grader benchmark** (local LLM, ~12 min):
 
@@ -325,35 +330,47 @@ average 0.24 rejected tool calls per turn (length and reason limits). Note recal
 found in notes by 5-gram overlap) is 0 for both, which says more about the strict metric than the
 notes. Results are from one run.
 
-**RAGAS evaluation, CRAG vs naive RAG** (local LLM as generator and judge, ~5 h for both):
+**RAGAS evaluation, CRAG vs naive RAG** (local LLM as generator and judge, ~7 h for all three):
 
 ```bash
-python -m src.evaluation.ragas_eval [--limit N] [--modes naive crag]   # writes reports/ragas_<model>.md
+python -m src.evaluation.ragas_eval [--limit N] [--modes naive naive-rerank crag]   # writes reports/ragas_<model>.md
 ```
 
 Runs the 51 questions in `data/processed/eval_dataset.json` through CRAG and through a naive
-baseline that uses the same retriever, `top_k`, passage cut and generator model (retrieve, then
+baseline, without and with the reranker, that uses the same index, `top_k`, passage cut and generator model (retrieve, then
 answer from the context; no grading, rewriting, web search or verification). It scores the four RAGAS
 metrics, implemented in the module with RAGAS's definitions and schema-constrained judge calls:
 faithfulness, answer relevancy, context precision and context recall. Gold paper retrieved and
 gold paper cited are scored without a judge. Abstentions are counted, not scored, and the report
 also compares the two on the questions both answered. Answers and scores are saved per question
-(`reports/ragas_<model>_{naive,crag}.jsonl`), so an interrupted run resumes.
+(`reports/ragas_<model>_{naive,naive-rerank,crag}.jsonl`), so an interrupted run resumes.
 
-Results with qwen3.5:9b as generator and judge (`reports/ragas_qwen3-5-9b.md`, 2026-12-09):
+Results with qwen3.5:9b as generator and judge (`reports/ragas_qwen3-5-9b.md`, 2026-12-10):
 
 | run | answered | faithfulness | answer relevancy | context precision | context recall | gold paper retrieved | p50 |
 |---|---|---|---|---|---|---|---|
-| Naive RAG | 51/51 | 0.961 | 0.768 | 0.719 | 0.744 | 0.961 | 16 s |
-| CRAG | 49/51 | 0.958 | 0.791 | 0.888 | 0.810 | 0.922 | 71 s |
+| Naive RAG | 51/51 | 0.961 | 0.768 | 0.719 | 0.744 | 49/51 | 16 s |
+| Naive RAG + reranker | 51/51 | **0.975** | **0.814** | 0.785 | **0.795** | **51/51** | **15 s** |
+| CRAG before (2026-12-09) | 49/51 | 0.958 | 0.791 | **0.888** | **0.810** (on 49) | 47/51 | 71 s |
+| CRAG + on-topic passages, looser grader | 51/51 | 0.939 | 0.808 | 0.837 | 0.758 | 49/51 | 62 s |
+| **CRAG + reranker (current)** | 51/51 | 0.955 | 0.796 | 0.873 | 0.786 | 49/51 | 57 s |
 
-On the 49 questions both answered, CRAG's context precision is 0.888 vs 0.748 and its recall
-0.810 vs 0.767, with faithfulness level (0.958 vs 0.959) and relevancy close (0.791 vs 0.782); it
-cites the gold paper in 96% of answers. The price is latency (about 4x) and 2 abstentions where
-the grader rejected every passage, including the gold paper's. Web search never ran: these
-questions are all answerable from the corpus. The v0.1 Gemini numbers (CRAG faithfulness 0.918 vs
-naive 0.961) came from a different judge, retrieval and context-precision cut, so they are listed
-in the report for context only.
+How to read it (differences are per question, with 95% bootstrap intervals):
+
+* **CRAG's context is cleaner.** Precision is +0.15 [+0.06, +0.25] over naive RAG and +0.09
+  [+0.02, +0.16] over naive RAG with the same reranker, because the grader drops passages that do not help.
+* **The answers are not better.** Against naive RAG with the reranker, faithfulness (-0.02) and recall
+  (-0.01) are level and relevancy is slightly lower (-0.02 [-0.04, 0.00]), at about 4x the latency.
+  Against plain naive RAG, the small gains in relevancy and recall are within noise.
+* **Most of the improvement comes from the reranker**, which helps naive RAG just as much.
+* The grader discarded the gold paper on 2 questions; both ask about "this study" or "the proposed
+  model" without naming it.
+
+Every question is answerable from the corpus, so this comparison does not test refusing to answer,
+the grounding check or web search (which never ran). The judge is the same 9B model as the
+generator, each run was done once, and the settings were tuned on these same 51 questions.
+The v0.1 Gemini numbers (CRAG faithfulness 0.918 vs naive 0.961) came from a different judge,
+retrieval and context-precision cut, so they are listed in the report for context only.
 
 ## Project layout
 
@@ -388,13 +405,12 @@ data/processed/           metadata.json, v0.1 texts/chunks, eval set (data/raw, 
 * **No OCR.** Scanned/image-only PDFs are rejected; such papers fall back to their `.txt` file if one exists.
 * **De-hyphenation** cannot tell `large-` + `scale` (compound) from `abili-` + `ties`; the hyphen of a
   compound split at its only hyphen is dropped.
-* **No reranker.** Retrieval is bge-small dense search fused with TF-IDF; a cross-encoder reranker
-  was not added because hybrid search already finds a gold paper for all 12 answerable golden questions.
-* **Abstention needs a relevant passage or usable web results.** When every paper passage is graded
-  ambiguous (on topic, not answering) and web search found nothing usable, the pipeline abstains
-  without an LLM call, even if a partial answer could have been written from those passages.
-  The grader benchmark (`reports/grader_benchmark.md`) found a relevant passage for all 20
-  answerable questions it checked.
+* **Off-topic questions are refused by a score threshold.** With no relevant passage, on-topic ones
+  are used only above a reranker score of -2, tuned on 51 answerable and 6 unanswerable questions.
+  A question whose topic is covered but whose answer is not ("How many parameters does GPT-7 have?")
+  can pass it; the model then says the sources do not contain the answer.
+* **CRAG is about 4x slower than naive RAG** and, on the benchmark, answers no better than naive RAG
+  with the same reranker (see [Evaluation](#evaluation)).
 * **Stateless conversations.** Each question is answered independently.
 * **Rate limiting and the concurrency cap are per process**; run behind a shared limiter if you
   start several workers.

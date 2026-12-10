@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-12-10 — reranker, and CRAG answers from on-topic passages
+
+### Added
+- Cross-encoder reranking of the top 30 hybrid results (`CRAG_RERANK_MODEL`, empty = off; search
+  keeps the fused order if the model cannot load). Paper hit@5 0.961 → 1.000.
+- `ragas_eval --modes naive-rerank`: naive RAG with the same reranker, so the reranker's effect and the
+  corrective steps' effect are measured separately.
+
+### Changed
+- With no relevant passage and no usable web results, CRAG answers from on-topic passages with a
+  warning instead of abstaining, unless they score below `CRAG_MIN_AMBIGUOUS_RERANK_SCORE` (-2).
+  Golden set: 5/6 unanswerable questions refused (3/6 without the floor, 6/6 before); citation
+  precision 0.96 → 0.79.
+- The grader counts partial answers and needed details as relevant.
+- 51 questions, naive / naive + reranker / CRAG: faithfulness 0.961 / 0.975 / 0.955, relevancy
+  0.768 / 0.814 / 0.796, context precision 0.719 / 0.785 / 0.873, context recall 0.744 / 0.795 / 0.786,
+  p50 16 / 15 / 57 s. CRAG answered 51 (was 49) at 57 s (was 71 s).
+
 ## 2026-12-09 — RAGAS evaluation rewrite
 
 ### Changed

@@ -4,8 +4,9 @@
 > `ragas_only_evaluation.py`, `run_eval.py`, `visualisation.py`), their Gemini CSVs and `data/plots/` were
 > removed. The replacement is `src/evaluation/ragas_eval.py`; current results are in
 > `reports/ragas_qwen3-5-9b.md`. References below describe the repository as it was audited.
-> With qwen3.5:9b on 51 questions, CRAG vs naive: faithfulness 0.958 vs 0.961, context precision
-> 0.888 vs 0.719, context recall 0.810 vs 0.744, 49 vs 51 answered, p50 71 s vs 16 s.
+> 2026-12-10, qwen3.5:9b, 51 questions, CRAG vs naive RAG vs naive RAG + reranker: faithfulness 0.955 /
+> 0.961 / 0.975, context precision 0.873 / 0.719 / 0.785, context recall 0.786 / 0.744 / 0.795, p50 57 / 16 / 15 s.
+> CRAG gives cleaner context; the reranker accounts for most of the gain and helps naive RAG as much.
 
 This document has two parts:
 
