@@ -7,9 +7,10 @@ GET  /health        liveness (process is up)
 GET  /ready         readiness: index loaded, LLM key present (503 otherwise)
 GET  /papers        papers in the index (for the UI's paper filter)
 POST /chat          run the pipeline, return the result as JSON
-POST /chat/stream   Server-Sent Events: ``node_update`` per pipeline step, then
-                    ``result`` (answer, citations, evidence, grounding, trace)
-                    and ``done``; or ``error`` then ``done``. Comment lines
+POST /chat/stream   Server-Sent Events: ``node_update`` per pipeline step,
+                    ``answer_draft`` when an answer is written but not yet
+                    checked (again after a rewrite), then ``result`` (answer,
+                    citations, evidence, grounding, trace) and ``done``; or ``error`` then ``done``. Comment lines
                     (``: keepalive``) are sent while a step runs > 15 s.
 /sessions/...      chat sessions with memory; see :mod:`src.api.routes.sessions`
 
@@ -323,6 +324,11 @@ async def stream_events(
                             "request_id": request_id,
                         }
                     )
+                    # Abstentions and failed generations skip the check, so their result follows at once.
+                    if update and update.get("answer_text") and update.get("evidence"):
+                        draft = serialise_result(update)
+                        fields = {k: draft[k] for k in ("answer", "answer_text", "citations", "evidence")}
+                        yield sse({"event": "answer_draft", "request_id": request_id, **fields})
             if final is None:
                 raise RuntimeError("pipeline produced no state")
             extra = finish(final) if finish is not None else {}

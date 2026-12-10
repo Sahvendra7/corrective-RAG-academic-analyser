@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-10 — answers appear before the claim check
+
+### Added
+- `answer_draft` SSE event: the UI shows the answer as soon as it is written, marked as unchecked, instead
+  of about 20 s later when the grounding check ends. A rewritten answer replaces it.
+- The UI says when the grounding check failed or found unsupported claims or numbers (it showed neither).
+
+### Fixed
+- Progress rings: a step that runs again (after a question or answer rewrite) shows as running, not done.
+- The number check no longer reports a cited paper's own arXiv id.
+
 ## 2026-12-10 — hard questions, and draft-first routing (off)
 
 ### Added

@@ -27,7 +27,13 @@ export type Result = {
   retry_count: number;
   web_search_used: boolean;
   hallucination: boolean;
-  grounding: Record<string, unknown>;
+  grounding: {
+    verifier_failed?: boolean;
+    hallucination?: boolean;
+    reasoning?: string;
+    unsupported_claims?: string[];
+    unsupported_numbers?: string[];
+  };
   warnings: string[];
   trace: { node: string; ms: number; detail?: string }[];
   llm_calls: number;
@@ -36,6 +42,9 @@ export type Result = {
   message_id?: string;
   note_job_id?: string;
 };
+
+/** An answer whose claims have not been checked yet. */
+export type Draft = Pick<Result, "answer" | "answer_text" | "citations" | "evidence">;
 
 export type Message = {
   id: string;
@@ -90,6 +99,7 @@ export type StreamEvent =
   | { event: "memory_used"; notes: { id: string; title: string }[]; request_id: string }
   | { event: "rewritten_query"; query: string; request_id: string }
   | { event: "node_update"; node: string; status: string; detail: string; request_id: string }
+  | ({ event: "answer_draft"; request_id: string } & Draft)
   | ({ event: "result"; request_id: string } & Result)
   | { event: "error"; code: string; message: string }
   | { event: "done"; request_id: string };

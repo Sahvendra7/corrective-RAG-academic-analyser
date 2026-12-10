@@ -84,7 +84,7 @@ def test_first_message_stream_event_order(client, app):
     kinds = [e["event"] for e in evs]
     assert kinds[0] == "memory_used" and evs[0]["notes"] == []
     assert kinds[-2:] == ["result", "done"] and "rewritten_query" not in kinds
-    assert set(kinds[1:-2]) == {"node_update"}
+    assert set(kinds[1:-2]) == {"node_update", "answer_draft"}
     result = evs[-2]
     assert result["message_id"] and result["note_job_id"] == result["message_id"]
     _wait_jobs(app)

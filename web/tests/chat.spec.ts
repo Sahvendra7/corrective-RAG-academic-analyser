@@ -140,3 +140,26 @@ test("citation chip shows its passage on hover and focus", async ({ page }) => {
   await chip.focus();
   await expect(passage).toBeVisible();
 });
+
+test("the answer shows before its claim check finishes", async ({ page }) => {
+  // the stream stops after the draft, as when the check outlives the connection
+  const events = answerStream("A draft answer [1].");
+  await mockApi(page, {
+    streams: [[...events.slice(0, events.findIndex((e) => e.event === "answer_draft") + 1), { event: "error", code: "timeout", message: "The pipeline did not finish in time." }]],
+  });
+  await page.goto("/");
+  await page.getByPlaceholder("Ask a question or a follow-up").fill("A question");
+  await page.getByRole("button", { name: "Ask" }).click();
+  await expect(page.getByTestId("answer")).toContainText("A draft answer");
+  await expect(page.getByText("The claim check did not finish, so this answer is unchecked.")).toBeVisible();
+});
+
+test("a failed claim check is shown under the answer", async ({ page }) => {
+  const events = answerStream("A shaky answer [1].").map((e) => (e.event === "result" ? { ...e, grounding: { unsupported_claims: ["It is shaky."] } } : e));
+  await mockApi(page, { streams: [events] });
+  await page.goto("/");
+  await page.getByPlaceholder("Ask a question or a follow-up").fill("A question");
+  await page.getByRole("button", { name: "Ask" }).click();
+  await expect(page.getByRole("note", { name: "Claim check" })).toContainText("It is shaky.");
+  await expect(page.getByText("Checking claims. This answer may change.")).toHaveCount(0);
+});

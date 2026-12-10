@@ -2,7 +2,7 @@
 
 import { Fragment, useState } from "react";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
-import type { Evidence, Result } from "@/lib/types";
+import type { Draft, Evidence, Result } from "@/lib/types";
 
 const CITE = /\[(\d+(?:\s*,\s*\d+)*)\]/g;
 
@@ -60,7 +60,31 @@ function withCitations(text: string, evidence: Evidence[]) {
   return parts;
 }
 
-export function AnswerBlock({ result }: { result: Result }) {
+/** What the claim check found wrong; nothing when it passed or has not run yet. */
+function CheckNote({ grounding }: { grounding: Result["grounding"] }) {
+  const { verifier_failed, hallucination, reasoning, unsupported_claims: claims = [], unsupported_numbers: numbers = [] } = grounding;
+  const unexplained = hallucination && !verifier_failed && !claims.length; // flagged without naming a claim
+  if (!verifier_failed && !unexplained && !claims.length && !numbers.length) return null;
+  return (
+    <div role="note" aria-label="Claim check" className="mt-3 max-w-[64ch] rounded-md border border-line bg-panel px-3.5 py-2.5 text-sm">
+      {verifier_failed && <p>The claim check could not run, so this answer is unchecked.</p>}
+      {unexplained && <p>The sources may not support this answer. {reasoning}</p>}
+      {claims.length > 0 && (
+        <>
+          <p>The sources may not support these statements:</p>
+          <ul className="mt-1 list-disc pl-5 text-muted">
+            {claims.map((c, i) => (
+              <li key={i}>{c}</li>
+            ))}
+          </ul>
+        </>
+      )}
+      {numbers.length > 0 && <p>Numbers not found in any source: {numbers.join(", ")}</p>}
+    </div>
+  );
+}
+
+export function AnswerBlock({ result }: { result: Draft & Partial<Pick<Result, "grounding">> }) {
   const text = result.answer_text || result.answer;
   const cited = result.evidence.filter((e) => e.cited);
   return (
@@ -79,6 +103,7 @@ export function AnswerBlock({ result }: { result: Result }) {
           ))}
         </ol>
       )}
+      {result.grounding && <CheckNote grounding={result.grounding} />}
     </div>
   );
 }

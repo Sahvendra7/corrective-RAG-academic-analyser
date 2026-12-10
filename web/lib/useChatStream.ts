@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { streamMessage } from "./sse";
 import { stageOf } from "./stages";
-import type { Result, StreamEvent } from "./types";
+import type { Draft, Result, StreamEvent } from "./types";
 
 export type StageState = "idle" | "running" | "done";
 
@@ -20,13 +20,15 @@ export type ChatStreamState = {
   started: boolean;
   rewritten?: string;
   stages: StageState[];
+  /** The answer before its claim check; `result` replaces it. */
+  draft?: Draft;
   result?: Result;
   error?: { code: string; message: string };
 };
 
 const IDLE: StageState[] = ["idle", "idle", "idle", "idle"];
 
-function apply(s: ChatStreamState, e: StreamEvent): ChatStreamState {
+export function apply(s: ChatStreamState, e: StreamEvent): ChatStreamState {
   switch (e.event) {
     case "memory_used":
       return { ...s, memory: e.notes, started: true };
@@ -35,10 +37,13 @@ function apply(s: ChatStreamState, e: StreamEvent): ChatStreamState {
     case "node_update": {
       const k = stageOf(e.node);
       if (k === null) return s;
-      // a node update arrives when the node finishes: it and every earlier stage are done
-      const stages = s.stages.map((st, i): StageState => (i <= k ? "done" : i === k + 1 && st === "idle" ? "running" : st));
+      // a node update arrives when the node finishes: it and every earlier stage are done,
+      // and the next one runs, again if a rewritten question or answer sent the pipeline back to it
+      const stages = s.stages.map((st, i): StageState => (i <= k ? "done" : i === k + 1 ? "running" : st));
       return { ...s, stages };
     }
+    case "answer_draft":
+      return { ...s, draft: e };
     case "result":
       return { ...s, result: e, stages: ["done", "done", "done", "done"] };
     case "error":

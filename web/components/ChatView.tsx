@@ -73,7 +73,12 @@ function LiveTurn({
         </div>
       )}
       <Stages stages={s.stages} landed={rings.landed} home={rings.home} />
-      {s.result && <AnswerBlock result={s.result} />}
+      {s.draft && !s.result && (
+        <p className="mb-2 text-sm text-muted">
+          {s.streaming ? "Checking claims. This answer may change." : "The claim check did not finish, so this answer is unchecked."}
+        </p>
+      )}
+      {(s.result ?? s.draft) && <AnswerBlock result={(s.result ?? s.draft)!} />}
       {s.error && (
         <div role="alert" className="flex flex-wrap items-center gap-3 rounded-md border border-line bg-panel px-3.5 py-2.5 text-sm">
           <span>{s.error.message}</span>

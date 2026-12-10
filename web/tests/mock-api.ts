@@ -81,6 +81,8 @@ export function answerStream(answer: string, opts: { rewritten?: string; memory?
   if (opts.rewritten) events.push({ event: "rewritten_query", query: opts.rewritten, request_id: r });
   for (const node of ["retriever", "grader", "generator", "hallucination_checker"])
     events.push({ event: "node_update", node, status: node, detail: "", request_id: r });
+  const { answer_text, citations, evidence } = result(answer);
+  events.splice(-1, 0, { event: "answer_draft", request_id: r, answer, answer_text, citations, evidence });
   const id = opts.messageId ?? "m-answer";
   events.push({ event: "result", request_id: r, ...result(answer), message_id: id, note_job_id: id });
   events.push({ event: "done", request_id: r });

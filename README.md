@@ -172,9 +172,9 @@ instead of moving. `cd web && npm test` runs the unit tests, `npm run e2e` the P
 | `GET /ready` | 200 when the index is loaded and the LLM server is reachable with the model available, else 503 with the reason (`llm.problem`) |
 | `GET /papers` | indexed papers (used by the UI's paper filter) |
 | `POST /chat` | `{"query", "paper_ids"?, "allow_web_search"?}` → JSON result |
-| `POST /chat/stream` | same input; SSE `node_update`* → `result` → `done` (or `error` → `done`); `: keepalive` comments every 15 s |
+| `POST /chat/stream` | same input; SSE `node_update`* → `result` → `done`, with `answer_draft` (the answer before its grounding check) after each generation (or `error` → `done`); `: keepalive` comments every 15 s |
 | `POST/GET /sessions`, `GET/PATCH/DELETE /sessions/{id}` | chats |
-| `POST /sessions/{id}/messages/stream` | ask in a chat; SSE `memory_used` → `rewritten_query`? → `node_update`* → `result` (with `message_id`) → `done` |
+| `POST /sessions/{id}/messages/stream` | ask in a chat; SSE `memory_used` → `rewritten_query`? → `node_update`*, `answer_draft`* → `result` (with `message_id`) → `done` |
 | `GET /messages/{id}/note-decision` | what the notes agent did for an answer (`pending`, `create`, `update`, `skip`, `failed`) |
 | `GET /notes`, `PATCH/DELETE /notes/{id}`, `POST /notes/{id}/restore`, `GET /notes/{id}/events`, `GET /notes/export.md` | notebook |
 
