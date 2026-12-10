@@ -3,8 +3,8 @@
 ## 2026-12-10 — formatted answers
 
 ### Fixed
-- The UI shows bold, italics, code and bullet lists in answers instead of raw `**` and `*`. Formulas are
-  still shown as LaTeX source.
+- The UI renders markdown and LaTeX formulas in answers instead of showing the raw symbols
+  (`react-markdown`, KaTeX). Links and images in model output stay inert.
 
 ## 2026-12-10 — answers appear before the claim check
 

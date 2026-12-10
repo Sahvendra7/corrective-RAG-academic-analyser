@@ -164,8 +164,8 @@ test("a failed claim check is shown under the answer", async ({ page }) => {
   await expect(page.getByText("Checking claims. This answer may change.")).toHaveCount(0);
 });
 
-test("bold, italics, code and bullets are formatted, formulas and HTML are left as typed", async ({ page }) => {
-  const text = ["**Modes [1]**", "*   **Trust:** an *attack* on `a*b*c`", "", "- second", "", "Let $G_{t^*}$ and $x^*$ be <b>sets</b>, 2 * 3 * 4."].join("\n");
+test("markdown and formulas are formatted; HTML, links and images are not", async ({ page }) => {
+  const text = ["**Modes [1]**", "", "*   **Trust:** an *attack* on `a*b*c`", "- second", "", "Let $G_{t^*}$ be <b>sets</b>, 2 * 3 * 4.", "", "$$", "x^2", "$$", "", "[click](https://evil.example) [bad](#cite-9) ![pic](https://evil.example/p.png)"].join("\n");
   await mockApi(page, { streams: [answerStream(text)] });
   await page.goto("/");
   await page.getByPlaceholder("Ask a question or a follow-up").fill("A question");
@@ -175,6 +175,9 @@ test("bold, italics, code and bullets are formatted, formulas and HTML are left 
   await expect(answer.locator("strong").getByRole("button", { name: "Source 1" })).toBeVisible();
   await expect(answer.getByRole("listitem")).toHaveText(["Trust: an attack on a*b*c", "second"]);
   await expect(answer.locator("em")).toHaveText(["attack"]);
-  await expect(answer.locator("code")).toHaveText("a*b*c");
-  await expect(answer).toContainText("Let $G_{t^*}$ and $x^*$ be <b>sets</b>, 2 * 3 * 4.");
+  await expect(answer.locator(".katex")).toHaveCount(2);
+  await expect(answer.locator(".katex-display")).toHaveCount(1);
+  await expect(answer).toContainText("be <b>sets</b>, 2 * 3 * 4.");
+  await expect(answer.locator("a, img, b")).toHaveCount(0);
+  await expect(answer).toContainText("click bad");
 });

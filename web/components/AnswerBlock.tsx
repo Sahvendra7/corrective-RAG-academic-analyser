@@ -1,8 +1,14 @@
 "use client";
 
-import { Fragment, useState } from "react";
+import "katex/dist/katex.min.css";
+import { useState } from "react";
+import Markdown from "react-markdown";
+import rehypeKatex from "rehype-katex";
+import remarkMath from "remark-math";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import type { Draft, Evidence, Result } from "@/lib/types";
+
+const CITE = /\[(\d+(?:\s*,\s*\d+)*)\]/g;
 
 function place(e: Evidence): string {
   return [e.section, e.pages].filter(Boolean).join(", ");
@@ -37,65 +43,50 @@ function Chip({ n, e }: { n: number; e: Evidence }) {
   );
 }
 
-// shortcut: only the markdown the model writes (bold, italics, code, bullets); formulas stay as
-// typed. Switch to react-markdown + KaTeX to render headings, tables or formulas.
-const INLINE = new RegExp(
-  [
-    String.raw`(?<math>\$\$[\s\S]+?\$\$|\$(?!\s)[^$\n]*?[^\s$]\$(?!\d))`, // first, so * inside a formula is left alone
-    "`(?<code>[^`\\n]+)`",
-    String.raw`\*\*(?<bold>(?=\S)[^\n]*?\S)\*\*`,
-    String.raw`(?<![*\w])\*(?<em>(?=\S)[^*\n]*?\S)\*(?![*\w])`,
-    String.raw`\[(?<cite>\d+(?:\s*,\s*\d+)*)\]`,
-  ].join("|"),
-  "g",
-);
+type MdNode = { type: string; value?: string; url?: string; children?: MdNode[] };
 
-/** Inline markdown and [n] markers; a number with no passage stays plain text. */
-function inline(text: string, evidence: Evidence[]): React.ReactNode[] {
-  const parts: React.ReactNode[] = [];
-  let last = 0;
-  for (const m of text.matchAll(INLINE)) {
-    const { code, bold, em, cite } = m.groups!;
-    let node: React.ReactNode;
-    if (code) node = <code className="font-mono text-[0.85em]">{code}</code>;
-    else if (bold) node = <strong className="font-semibold">{inline(bold, evidence)}</strong>;
-    else if (em) node = <em>{inline(em, evidence)}</em>;
-    else if (cite) {
-      const nums = cite.split(",").map((x) => Number(x.trim()));
-      if (nums.every((n) => evidence[n - 1])) node = nums.map((n) => <Chip key={n} n={n} e={evidence[n - 1]} />);
-    }
-    if (node === undefined) continue; // a formula or an unknown source: plain text
-    parts.push(text.slice(last, m.index), <Fragment key={m.index}>{node}</Fragment>);
-    last = m.index + m[0].length;
-  }
-  parts.push(text.slice(last));
-  return parts;
+/** remark plugin: [n] markers become #cite-n links, drawn as chips; a number with no passage stays text. */
+function remarkCite({ sources }: { sources: number }) {
+  const walk = (node: MdNode) => {
+    if (!node.children) return;
+    node.children = node.children.flatMap((child) => {
+      if (child.type !== "text") {
+        walk(child);
+        return [child];
+      }
+      const out: MdNode[] = [];
+      let last = 0;
+      for (const m of child.value!.matchAll(CITE)) {
+        const nums = m[1].split(",").map(Number);
+        if (!nums.every((n) => n >= 1 && n <= sources)) continue;
+        out.push({ type: "text", value: child.value!.slice(last, m.index) });
+        out.push(...nums.map((n) => ({ type: "link", url: `#cite-${n}`, children: [] })));
+        last = m.index + m[0].length;
+      }
+      return [...out, { type: "text", value: child.value!.slice(last) }];
+    });
+  };
+  return walk;
 }
 
-const BULLET = /^(\s*)[-*•]\s+(.*)$/;
-
-/** Paragraphs and bullet lists. */
-function blocks(text: string, evidence: Evidence[]) {
-  const out: { list: boolean; lines: string[] }[] = [];
-  for (const line of text.split("\n")) {
-    const last = out.at(-1);
-    const list = BULLET.test(line) || (!line.trim() && !!last?.list); // a blank line does not end a list
-    if (last?.list === list) last.lines.push(line);
-    else out.push({ list, lines: [line] });
-  }
-  return out.map(({ list, lines }, i) => {
-    if (!list) return <p key={i}>{inline(lines.join("\n").trim(), evidence)}</p>;
-    const items = lines.map((l) => l.match(BULLET)).filter((m) => m !== null);
-    return (
-      <ul key={i} className="list-disc pl-5">
-        {items.map(([, indent, item], k) => (
-          <li key={k} className={indent.length >= 2 ? "ml-5" : undefined}>
-            {inline(item, evidence)}
-          </li>
-        ))}
-      </ul>
-    );
-  });
+/** Answer markdown with formulas and citation chips. Model text may follow instructions hidden in a
+ * source, so it gets no clickable links or images; HTML shows as typed. */
+function AnswerText({ text, evidence }: { text: string; evidence: Evidence[] }) {
+  return (
+    <Markdown
+      remarkPlugins={[remarkMath, [remarkCite, { sources: evidence.length }]]}
+      rehypePlugins={[rehypeKatex]}
+      disallowedElements={["img"]}
+      components={{
+        a: ({ href, children }) => {
+          const n = Number(href?.match(/^#cite-(\d+)$/)?.[1]);
+          return evidence[n - 1] ? <Chip n={n} e={evidence[n - 1]} /> : <>{children}</>;
+        },
+      }}
+    >
+      {text}
+    </Markdown>
+  );
 }
 
 /** What the claim check found wrong; nothing when it passed or has not run yet. */
@@ -127,8 +118,8 @@ export function AnswerBlock({ result }: { result: Draft & Partial<Pick<Result, "
   const cited = result.evidence.filter((e) => e.cited);
   return (
     <div>
-      <div data-testid="answer" className="max-w-[64ch] space-y-3 font-serif text-lg leading-relaxed whitespace-pre-wrap">
-        {blocks(text, result.evidence)}
+      <div data-testid="answer" className="answer max-w-[64ch] font-serif text-lg leading-relaxed">
+        <AnswerText text={text} evidence={result.evidence} />
       </div>
       {cited.length > 0 && (
         <ol className="mt-2.5 text-[13px] text-muted">
