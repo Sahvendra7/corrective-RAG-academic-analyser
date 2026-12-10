@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-10 — hard questions, and draft-first routing (off)
+
+### Added
+- `hard_eval` and `hard.jsonl`: 32 questions on missing papers, recent facts, false premises and vague
+  wording, hand graded. Correct: naive + reranker 10, CRAG 24, CRAG draft-first 24. Nearly all of
+  CRAG's gain comes from web search.
+- `CRAG_DRAFT_FIRST` (default false): answer ungraded first, correct only if that answer declines. On the
+  51 questions it matched CRAG (faithfulness 0.962 / 0.955, relevancy 0.810 / 0.796, context recall
+  0.803 / 0.786; precision 0.785 / 0.873) but took 53 s against 57 s, and 85 s against 65 s on the
+  hard ones, so it stays off.
+
 ## 2026-12-10 — reranker, and CRAG answers from on-topic passages
 
 ### Added

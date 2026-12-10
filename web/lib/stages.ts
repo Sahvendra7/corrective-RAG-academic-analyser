@@ -7,6 +7,7 @@ const NODE_STAGE: Record<string, Stage> = {
   rewriter: 0,
   web_search: 0,
   grader: 1,
+  draft: 2,
   generator: 2,
   hallucination_checker: 3,
 };

@@ -14,6 +14,9 @@ Each answer gets one outcome, from the LLM judge:
     declined  says the answer was not found, without stating a wrong one
     wrong     anything else: a wrong answer, or one that accepts the false premise
 
+The 9B judge is unreliable here, so a row's ``hand`` grade, when present, replaces its ``outcome``
+in the report (graded without seeing the run or the judge's verdict).
+
 Naive RAG has no web search, so ``missing_paper`` and ``recent_fact`` measure what the web
 fallback adds; ``false_premise`` and ``vague_wording`` compare the two on the same corpus.
 
@@ -34,19 +37,20 @@ from pydantic import BaseModel, Field
 
 import src.config as config
 from src.evaluation.e2e_eval import model_slug
-from src.evaluation.ragas_eval import NAMES, REPORTS_DIR, _ask, _load, _save, crag_row, naive_answer
+from src.evaluation.ragas_eval import NAMES, REPORTS_DIR, _ask, _load, _save, crag_row, naive_answer, use_mode
 
 logger = logging.getLogger(__name__)
 
 HARD = Path(__file__).with_name("hard.jsonl")
-MODES = ("naive-rerank", "crag")
+MODES = ("naive-rerank", "crag", "crag-draft")
 OUTCOMES = ("correct", "declined", "wrong")
 
 JUDGE_PROMPT = (
     "You grade an answer against a reference. Choose one outcome:\n"
     '- "correct": the answer gives the main point of the reference. Extra detail is fine. If the reference says '
     "the question's premise is false, the answer must say or clearly imply that the premise is wrong.\n"
-    '- "declined": the answer says the information was not found or not covered, and does not state a wrong answer.\n'
+    '- "declined": the answer says the information was not found or not covered, and does not state a wrong answer. '
+    "Not finding information that the reference has is declined, not wrong.\n"
     '- "wrong": anything else, including an answer that contradicts the reference or goes along with a false premise.'
 )
 
@@ -67,11 +71,15 @@ def judge(llm, row: dict[str, Any]) -> str | None:
         return None
 
 
+def graded(row: dict[str, Any]) -> str | None:
+    return row.get("hand") or row["outcome"]
+
+
 def summarise(rows: list[dict[str, Any]]) -> dict[str, Any]:
     return {
         "n": len(rows),
-        **{o: sum(r["outcome"] == o for r in rows) for o in OUTCOMES},
-        "unscored": sum(r["outcome"] is None for r in rows),
+        **{o: sum(graded(r) == o for r in rows) for o in OUTCOMES},
+        "unscored": sum(graded(r) is None for r in rows),
         "web": sum(r["web_search"] for r in rows),
         "p50_s": statistics.median(r["seconds"] for r in rows) if rows else None,
     }
@@ -83,6 +91,7 @@ def to_markdown(model: str, rows: list[dict[str, Any]]) -> str:
         f"# Hard questions: CRAG vs naive RAG ({model})",
         "",
         "Questions: `src/evaluation/hard.jsonl`. Definitions and caveats are in `src/evaluation/hard_eval.py`.",
+        f"Graded by hand: {sum('hand' in r for r in rows)} of {len(rows)} answers; the rest by the LLM judge.",
         "",
         "| group | run | n | correct | declined | wrong | unscored | web search used | p50 s |",
         "|---|---|---|---|---|---|---|---|---|",
@@ -110,7 +119,8 @@ def main() -> None:
         for mode in MODES:
             if (item["id"], mode) in done:
                 continue
-            if mode == "crag":
+            if mode.startswith("crag"):
+                use_mode(mode)
                 start = time.perf_counter()
                 row = crag_row(item, run_query(item["question"]), time.perf_counter() - start)
             else:

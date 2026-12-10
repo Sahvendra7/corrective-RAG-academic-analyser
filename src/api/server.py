@@ -64,6 +64,7 @@ KEEPALIVE_S = 15.0
 MAX_BODY_BYTES = 64 * 1024
 NODE_STATUS = {
     "retriever": "Searching the indexed papers",
+    "draft": "Answering from the top passages",
     "grader": "Checking which passages are relevant",
     "rewriter": "Rewriting the query to retrieve better passages",
     "web_search": "Searching the web",

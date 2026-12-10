@@ -90,6 +90,8 @@ def select_evidence(state: CRAGState) -> list[Document]:
     settings = get_settings()
     docs = state.get("documents", [])
     local = [d for d in docs if not is_web(d)]
+    if state.get("draft_accepted"):  # ungraded draft (nodes/draft.py): the top passages as retrieved
+        return local[: settings.max_evidence_docs]
     web = [d for d in docs if is_web(d)]
     relevant = [d for d in local if d.get("grade") == GRADE_RELEVANT]
     if relevant:

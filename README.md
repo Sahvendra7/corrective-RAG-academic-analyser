@@ -212,6 +212,7 @@ All settings live in `src/config.py` and are read from the environment or `.env`
 | `CRAG_HYBRID_SEARCH` / `CRAG_HYBRID_CANDIDATES` | true / 50 | fuse dense and TF-IDF keyword rankings by reciprocal rank fusion, over the top 50 of each. Paper hit@1 0.745 → 0.824, evidence recall@5 0.504 → 0.592, +5 ms per search (`reports/retrieval_hybrid.md`) |
 | `CRAG_RERANK_MODEL` / `CRAG_RERANK_CANDIDATES` | `cross-encoder/ms-marco-MiniLM-L-6-v2` / 30 | cross-encoder (88 MB, downloaded on first use) that reorders the top 30 fused passages; empty = off. Paper hit@5 0.961 → 1.000, evidence recall@5 0.651 → 0.697, search p50 84 → 522 ms (`reports/retrieval_rerank.md`) |
 | `CRAG_MIN_AMBIGUOUS_RERANK_SCORE` | -2.0 | with no relevant passage, on-topic ones scoring below this are not used (specific to the rerank model) |
+| `CRAG_DRAFT_FIRST` | false | answer from the top passages ungraded, and run the corrective steps only if that answer says the passages do not cover the question. As good as the default, but only ~4 s faster on the benchmark and slower on hard questions (see [Evaluation](#evaluation)) |
 | `CRAG_MAX_REWRITES` | 2 | query rewrites before falling back to the web (0–5) |
 | `CRAG_MAX_REGENERATIONS` | 1 | rewrites of an answer the verifier flagged (0–2). On the golden set it halved the flag rate (4/12 → 2/12) at an unchanged median time (82 → 74 s) |
 | `CRAG_WEB_SEARCH_ENABLED` | true | global switch for Tavily |
@@ -330,10 +331,10 @@ average 0.24 rejected tool calls per turn (length and reason limits). Note recal
 found in notes by 5-gram overlap) is 0 for both, which says more about the strict metric than the
 notes. Results are from one run.
 
-**RAGAS evaluation, CRAG vs naive RAG** (local LLM as generator and judge, ~7 h for all three):
+**RAGAS evaluation, CRAG vs naive RAG** (local LLM as generator and judge, ~9 h for all four):
 
 ```bash
-python -m src.evaluation.ragas_eval [--limit N] [--modes naive naive-rerank crag]   # writes reports/ragas_<model>.md
+python -m src.evaluation.ragas_eval [--limit N] [--modes naive naive-rerank crag crag-draft]   # writes reports/ragas_<model>.md
 ```
 
 Runs the 51 questions in `data/processed/eval_dataset.json` through CRAG and through a naive
@@ -343,7 +344,7 @@ metrics, implemented in the module with RAGAS's definitions and schema-constrain
 faithfulness, answer relevancy, context precision and context recall. Gold paper retrieved and
 gold paper cited are scored without a judge. Abstentions are counted, not scored, and the report
 also compares the two on the questions both answered. Answers and scores are saved per question
-(`reports/ragas_<model>_{naive,naive-rerank,crag}.jsonl`), so an interrupted run resumes.
+(`reports/ragas_<model>_{naive,naive-rerank,crag,crag-draft}.jsonl`), so an interrupted run resumes.
 
 Results with qwen3.5:9b as generator and judge (`reports/ragas_qwen3-5-9b.md`, 2026-12-10):
 
@@ -354,6 +355,7 @@ Results with qwen3.5:9b as generator and judge (`reports/ragas_qwen3-5-9b.md`, 2
 | CRAG before (2026-12-09) | 49/51 | 0.958 | 0.791 | **0.888** | **0.810** (on 49) | 47/51 | 71 s |
 | CRAG + on-topic passages, looser grader | 51/51 | 0.939 | 0.808 | 0.837 | 0.758 | 49/51 | 62 s |
 | **CRAG + reranker (current)** | 51/51 | 0.955 | 0.796 | 0.873 | 0.786 | 49/51 | 57 s |
+| CRAG, draft first (`CRAG_DRAFT_FIRST`) | 51/51 | 0.962 | 0.810 | 0.785 | 0.803 | **51/51** | 53 s |
 
 How to read it (differences are per question, with 95% bootstrap intervals):
 
@@ -372,6 +374,31 @@ generator, each run was done once, and the settings were tuned on these same 51 
 The v0.1 Gemini numbers (CRAG faithfulness 0.918 vs naive 0.961) came from a different judge,
 retrieval and context-precision cut, so they are listed in the report for context only.
 
+**Hard questions** (`src/evaluation/hard.jsonl`, 32 questions, written before any run) cover what the
+51 do not: papers missing from the corpus, facts newer than it, false premises, and vague wording.
+
+```bash
+python -m src.evaluation.hard_eval   # writes reports/hard_<model>.md
+```
+
+| run | correct | declined | wrong | p50 |
+|---|---|---|---|---|
+| Naive RAG + reranker | 10 | 19 | 3 | 12 s |
+| **CRAG (current)** | **24** | 5 | 3 | 65 s |
+| CRAG, draft first | 24 | 6 | 2 | 85 s |
+
+* **CRAG is much better when the corpus does not hold the answer**: 13/14 correct against 1/14 on
+  missing papers and recent facts, because it can search the web. On the other 18 it is 11 against 9,
+  too close to call.
+* **Draft-first routing is not worth turning on.** Timed stage by stage on 9 of the 51 questions, the
+  grader it skips costs about 20 s, but with 5 ungraded passages instead of the 3 or so that pass the
+  grader, writing and checking the answer both take longer. It also had more answers flagged by the
+  grounding check (10 against 6 of 51), and each can trigger a rewrite and a second check.
+
+Answers were graded by hand, by one grader: naive and CRAG without showing which system wrote them,
+draft first knowing it. The 9B model as a judge marked many honest "not found" answers as wrong.
+
+
 ## Project layout
 
 ```text
@@ -384,7 +411,7 @@ src/
                           generator, hallucination)
   api/server.py           FastAPI app + SSE
   evaluation/             e2e_eval + golden.jsonl (end to end), retrieval_benchmark, grader_benchmark,
-                          ragas_eval (RAGAS metrics, CRAG vs naive), notes_eval
+                          ragas_eval (RAGAS metrics, CRAG vs naive), hard_eval + hard.jsonl, notes_eval
   notebook/               SQLite store (chats, notes, note history), recall, condense, notes_agent
 web/                      Next.js UI (app/, components/, components/rings/, lib/, tests/)
 tests/                    hermetic suite (+ opt-in network/LLM tests)
@@ -410,7 +437,8 @@ data/processed/           metadata.json, v0.1 texts/chunks, eval set (data/raw, 
   A question whose topic is covered but whose answer is not ("How many parameters does GPT-7 have?")
   can pass it; the model then says the sources do not contain the answer.
 * **CRAG is about 4x slower than naive RAG** and, on the benchmark, answers no better than naive RAG
-  with the same reranker (see [Evaluation](#evaluation)).
+  with the same reranker when the corpus holds the answer (see [Evaluation](#evaluation)). Grading,
+  writing and checking cost about 20 s each on qwen3.5:9b.
 * **Stateless conversations.** Each question is answered independently.
 * **Rate limiting and the concurrency cap are per process**; run behind a shared limiter if you
   start several workers.

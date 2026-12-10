@@ -98,6 +98,7 @@ class CRAGState(TypedDict, total=False):
     grounding: dict[str, Any]
 
     # Control flow / observability
+    draft_accepted: bool  # the answer is an ungraded draft (see nodes/draft.py)
     retry_count: int
     regen_count: int
     web_search_used: bool
@@ -135,6 +136,7 @@ def create_initial_state(
         hallucination=False,
         hallucination_reasoning="",
         grounding={},
+        draft_accepted=False,
         retry_count=0,
         regen_count=0,
         web_search_used=False,

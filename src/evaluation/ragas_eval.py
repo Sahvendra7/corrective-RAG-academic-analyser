@@ -40,6 +40,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import statistics
 import time
 from datetime import date
@@ -56,7 +57,7 @@ logger = logging.getLogger(__name__)
 
 DATASET = config.PROCESSED_DIR / "eval_dataset.json"
 REPORTS_DIR = config.PROJECT_ROOT / "reports"
-NAMES = {"naive": "Naive RAG", "naive-rerank": "Naive RAG + reranker", "crag": "CRAG"}
+NAMES = {"naive": "Naive RAG", "naive-rerank": "Naive RAG + reranker", "crag": "CRAG", "crag-draft": "CRAG, draft first"}
 METRICS = ("faithfulness", "answer_relevancy", "context_precision", "context_recall")
 # v0.1 pipeline (MiniLM, top-2, no hybrid search), Gemini 3.1 Flash Lite as generator and judge,
 # 50 questions, context precision over the first 3 passages only; frozen from the retired CSVs.
@@ -90,6 +91,12 @@ def crag_row(item: dict, state: dict, seconds: float) -> dict[str, Any]:
         "flagged": bool(state.get("hallucination")),
         "seconds": round(seconds, 1),
     }
+
+
+def use_mode(mode: str) -> None:
+    """Switch draft-first routing to match ``mode`` ("crag" = off, "crag-draft" = on)."""
+    os.environ["CRAG_DRAFT_FIRST"] = str(mode == "crag-draft").lower()
+    config.get_settings.cache_clear()
 
 
 def naive_answer(item: dict, rerank: bool) -> dict[str, Any]:
@@ -142,7 +149,8 @@ def answer_all(mode: str, items: list[dict], path: Path) -> None:
     for i, item in enumerate(items, 1):
         if item["question"] in done:
             continue
-        if mode == "crag":
+        if mode.startswith("crag"):
+            use_mode(mode)
             start = time.perf_counter()
             row = crag_row(item, run_query(item["question"]), time.perf_counter() - start)
         else:

@@ -111,6 +111,7 @@ class Settings(BaseSettings):
     min_ambiguous_rerank_score: float = -2.0
 
     # ── Corrective policy ─────────────────────────────────────────────────────
+    draft_first: bool = False  # answer before grading; correct only if the draft says the passages fall short
     max_rewrites: int = Field(2, ge=0, le=5)  # query rewrites before web fallback
     max_regenerations: int = Field(1, ge=0, le=2)  # rewrites of an answer the verifier flagged
     web_search_enabled: bool = True

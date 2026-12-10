@@ -1,7 +1,8 @@
 """
 LangGraph wiring of the Corrective RAG pipeline.
 
-    START → retriever → grader
+    START → retriever → grader (with ``Settings.draft_first``: the first retriever → draft, then
+      draft ─ answered ─► hallucination_checker; ─ passages fall short ─► grader)
       grader ─ relevant ──────────────────────────────────────────► generator
              ─ grader failed ─────────────────────────────────────► generator (unverified passages)
              ─ ambiguous, rewrites left ──► rewriter → retriever (loop)
@@ -39,6 +40,7 @@ from langgraph.graph import END, START, StateGraph
 
 from src.config import get_settings
 from src.pipeline.llm_factory import LLMNotConfiguredError
+from src.pipeline.nodes.draft import draft_node
 from src.pipeline.nodes.generator import generator_node
 from src.pipeline.nodes.grader import grader_node
 from src.pipeline.nodes.hallucination import hallucination_node
@@ -55,6 +57,7 @@ LLM_NOT_CONFIGURED = (
 )
 
 NODE_RETRIEVER = "retriever"
+NODE_DRAFT = "draft"
 NODE_GRADER = "grader"
 NODE_REWRITER = "rewriter"
 NODE_WEB_SEARCH = "web_search"
@@ -65,6 +68,16 @@ NODE_HALLUCINATION = "hallucination_checker"
 def web_available(state: CRAGState) -> bool:
     settings = get_settings()
     return bool(settings.web_search_enabled and state.get("allow_web_search", True) and settings.tavily_key())
+
+
+def route_after_retriever(state: CRAGState) -> str:
+    """Draft from the first retrieval only; the retrievals after a rewrite go to the grader."""
+    first = state.get("retry_count", 0) == 0
+    return NODE_DRAFT if get_settings().draft_first and first else NODE_GRADER
+
+
+def route_after_draft(state: CRAGState) -> str:
+    return NODE_HALLUCINATION if state.get("draft_accepted") else NODE_GRADER
 
 
 def route_after_grader(state: CRAGState) -> str:
@@ -99,14 +112,15 @@ def route_after_verifier(state: CRAGState) -> str:
 
 def recursion_limit() -> int:
     """Upper bound on node executions: 3 per retrieval round + web + generate + verify + slack,
-    plus generate + verify per regeneration."""
+    plus draft, and generate + verify per regeneration."""
     s = get_settings()
-    return 3 * (s.max_rewrites + 1) + 6 + 2 * s.max_regenerations
+    return 3 * (s.max_rewrites + 1) + 7 + 2 * s.max_regenerations
 
 
 def build_graph():
     graph = StateGraph(CRAGState)
     graph.add_node(NODE_RETRIEVER, retriever_node)
+    graph.add_node(NODE_DRAFT, draft_node)
     graph.add_node(NODE_GRADER, grader_node)
     graph.add_node(NODE_REWRITER, rewriter_node)
     graph.add_node(NODE_WEB_SEARCH, web_search_node)
@@ -114,7 +128,12 @@ def build_graph():
     graph.add_node(NODE_HALLUCINATION, hallucination_node)
 
     graph.add_edge(START, NODE_RETRIEVER)
-    graph.add_edge(NODE_RETRIEVER, NODE_GRADER)
+    graph.add_conditional_edges(
+        NODE_RETRIEVER, route_after_retriever, {NODE_DRAFT: NODE_DRAFT, NODE_GRADER: NODE_GRADER}
+    )
+    graph.add_conditional_edges(
+        NODE_DRAFT, route_after_draft, {NODE_HALLUCINATION: NODE_HALLUCINATION, NODE_GRADER: NODE_GRADER}
+    )
     graph.add_conditional_edges(
         NODE_GRADER,
         route_after_grader,

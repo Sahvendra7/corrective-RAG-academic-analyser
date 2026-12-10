@@ -7,6 +7,7 @@
 > 2026-12-10, qwen3.5:9b, 51 questions, CRAG vs naive RAG vs naive RAG + reranker: faithfulness 0.955 /
 > 0.961 / 0.975, context precision 0.873 / 0.719 / 0.785, context recall 0.786 / 0.744 / 0.795, p50 57 / 16 / 15 s.
 > CRAG gives cleaner context; the reranker accounts for most of the gain and helps naive RAG as much.
+> On 32 harder questions CRAG got 24 right against 10 for naive RAG + reranker, mostly through web search (README).
 
 This document has two parts:
 
