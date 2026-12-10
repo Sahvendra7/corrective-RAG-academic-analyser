@@ -163,3 +163,18 @@ test("a failed claim check is shown under the answer", async ({ page }) => {
   await expect(page.getByRole("note", { name: "Claim check" })).toContainText("It is shaky.");
   await expect(page.getByText("Checking claims. This answer may change.")).toHaveCount(0);
 });
+
+test("bold, italics, code and bullets are formatted, formulas and HTML are left as typed", async ({ page }) => {
+  const text = ["**Modes [1]**", "*   **Trust:** an *attack* on `a*b*c`", "", "- second", "", "Let $G_{t^*}$ and $x^*$ be <b>sets</b>, 2 * 3 * 4."].join("\n");
+  await mockApi(page, { streams: [answerStream(text)] });
+  await page.goto("/");
+  await page.getByPlaceholder("Ask a question or a follow-up").fill("A question");
+  await page.getByRole("button", { name: "Ask" }).click();
+  const answer = page.getByTestId("answer").last();
+  await expect(answer.locator("strong")).toHaveText(["Modes 1", "Trust:"]);
+  await expect(answer.locator("strong").getByRole("button", { name: "Source 1" })).toBeVisible();
+  await expect(answer.getByRole("listitem")).toHaveText(["Trust: an attack on a*b*c", "second"]);
+  await expect(answer.locator("em")).toHaveText(["attack"]);
+  await expect(answer.locator("code")).toHaveText("a*b*c");
+  await expect(answer).toContainText("Let $G_{t^*}$ and $x^*$ be <b>sets</b>, 2 * 3 * 4.");
+});

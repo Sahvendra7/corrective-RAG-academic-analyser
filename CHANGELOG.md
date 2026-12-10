@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-10 — formatted answers
+
+### Fixed
+- The UI shows bold, italics, code and bullet lists in answers instead of raw `**` and `*`. Formulas are
+  still shown as LaTeX source.
+
 ## 2026-12-10 — answers appear before the claim check
 
 ### Added
