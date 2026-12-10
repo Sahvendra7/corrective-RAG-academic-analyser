@@ -103,8 +103,15 @@ class Settings(BaseSettings):
     top_k: int = Field(5, ge=1, le=50)  # passages retrieved per attempt
     hybrid_search: bool = True  # fuse dense and TF-IDF rankings (reciprocal rank fusion)
     hybrid_candidates: int = Field(50, ge=1, le=500)  # candidates per ranking before fusion
+    rerank_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"  # "" = off
+    rerank_candidates: int = Field(30, ge=1, le=200)  # fused candidates the cross-encoder reorders
+    # With no relevant passage, ambiguous ones scoring below this are not used as evidence. On the
+    # bge-small index every one of the 51 benchmark questions has a passage above -0.2; off-topic
+    # questions stay below -3.9. Scores are specific to rerank_model.
+    min_ambiguous_rerank_score: float = -2.0
 
     # ── Corrective policy ─────────────────────────────────────────────────────
+    draft_first: bool = False  # answer before grading; correct only if the draft says the passages fall short
     max_rewrites: int = Field(2, ge=0, le=5)  # query rewrites before web fallback
     max_regenerations: int = Field(1, ge=0, le=2)  # rewrites of an answer the verifier flagged
     web_search_enabled: bool = True
@@ -117,7 +124,7 @@ class Settings(BaseSettings):
     verify_grounding: bool = True
 
     # ── API ───────────────────────────────────────────────────────────────────
-    cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:8501"])
+    cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:3000"])
     rate_limit: str = "20/minute"
     request_timeout_s: float = Field(180.0, gt=0)
     max_concurrent_requests: int = Field(4, ge=1)
@@ -129,6 +136,11 @@ class Settings(BaseSettings):
     # ── Paths ─────────────────────────────────────────────────────────────────
     index_dir: Path = INDEX_DIR
     metadata_file: Path = META_FILE
+    app_db: Path = DATA_DIR / "app.db"
+
+    # ── Notebook ──────────────────────────────────────────────────────────────
+    notes_recall_min_cosine: float = 0.55
+    note_job_timeout_s: float = 180.0
 
     @model_validator(mode="after")
     def _check_consistency(self) -> Settings:
@@ -153,12 +165,6 @@ class Settings(BaseSettings):
 def get_settings() -> Settings:
     """Process-wide settings singleton (call ``get_settings.cache_clear()`` in tests)."""
     return Settings()
-
-
-def results_csv_path(mode: str, model: str | None = None) -> Path:
-    """Answer-evaluation CSV for ``mode`` ("crag"/"naive") and model (default: the configured one)."""
-    slug = (model or get_settings().llm_model).replace(":", "-").replace(".", "-").replace("/", "-")
-    return PROCESSED_DIR / f"evaluation_results_{mode}_{slug}.csv"
 
 
 def setup_dirs() -> None:

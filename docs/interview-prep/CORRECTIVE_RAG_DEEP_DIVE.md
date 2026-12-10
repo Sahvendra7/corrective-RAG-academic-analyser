@@ -1,5 +1,14 @@
 # Corrective RAG Academic Analyser — Deep-Dive Study Guide
 
+> **2026-12-09:** the v0.1 evaluation scripts this document cites (`evaluation.py`, `graph_naive.py`,
+> `ragas_only_evaluation.py`, `run_eval.py`, `visualisation.py`), their Gemini CSVs and `data/plots/` were
+> removed. The replacement is `src/evaluation/ragas_eval.py`; current results are in
+> `reports/ragas_qwen3-5-9b.md`. References below describe the repository as it was audited.
+> 2026-12-10, qwen3.5:9b, 51 questions, CRAG vs naive RAG vs naive RAG + reranker: faithfulness 0.955 /
+> 0.961 / 0.975, context precision 0.873 / 0.719 / 0.785, context recall 0.786 / 0.744 / 0.795, p50 57 / 16 / 15 s.
+> CRAG gives cleaner context; the reranker accounts for most of the gain and helps naive RAG as much.
+> On 32 harder questions CRAG got 24 right against 10 for naive RAG + reranker, mostly through web search (README).
+
 > **Audience:** you, the author, preparing to explain and defend this project in an *AI Agent Engineer Intern* interview.
 > **Method:** every statement below was derived from reading the repository at the commit named in §0. Nothing here was executed against Gemini, Tavily or the network (see §0.4 for what was and was not run).
 

@@ -178,7 +178,10 @@ def unsupported_numbers(answer: str, evidence: list[Document]) -> list[str]:
     body = _MARKER.sub(" ", answer)
     body = re.sub(r"(?m)^\s*\d+[.)]\s+", " ", body)  # "1. " list items
     evidence_numbers = {
-        _canonical_number(m.group(1)) for doc in evidence for m in _NUMBER.finditer(doc.get("text", ""))
+        _canonical_number(m.group(1))
+        for doc in evidence
+        for field in ("text", "title", "arxiv_id")  # everything citable that the generator sees
+        for m in _NUMBER.finditer(doc.get(field) or "")
     }
     missing: list[str] = []
     for match in _NUMBER.finditer(body):

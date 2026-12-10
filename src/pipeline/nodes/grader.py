@@ -48,7 +48,7 @@ GRADER_FAILED = "Relevance grading failed; the answer uses passages that were no
 class PassageGrade(BaseModel):
     id: int = Field(description="The id attribute of the <source> being graded")
     grade: Literal["relevant", "ambiguous", "irrelevant"]
-    reason: str = Field(description="One short sentence")
+    reason: str = Field(description="At most 12 words")
 
 
 class BatchGrades(BaseModel):
@@ -61,11 +61,13 @@ DocumentGrade = PassageGrade
 GRADER_SYSTEM_PROMPT = f"""You grade retrieved passages for a question-answering system over research papers.
 
 For each <source>, decide whether it helps answer the question:
-- "relevant": it contains information that directly answers the question or a necessary part of it
-- "ambiguous": it is on the same topic but does not itself answer the question
+- "relevant": it contains information a good answer would use: it answers the question or part of
+  it, or gives a definition, method detail, number or result the answer needs
+- "ambiguous": it is on the same topic but adds nothing the answer would use
 - "irrelevant": it is unrelated to the question
 
 Grade every source exactly once, using its id. Judge only the passage text, not the title alone.
+Keep each reason to at most 12 words.
 {UNTRUSTED_NOTICE}"""
 
 GRADER_HUMAN_PROMPT = """Question: {query}

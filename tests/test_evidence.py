@@ -63,5 +63,7 @@ def test_unsupported_numbers_flags_invented_statistics():
     evidence = [PAPER]
     assert unsupported_numbers("CRAG gains 19.0 points [1] and 54.9% on Biography.", evidence) == []
     assert unsupported_numbers("CRAG gains 23.5 points and 80% accuracy [1].", evidence) == ["23.5", "80%"]
+    # A cited paper's own arXiv id is not a statistic; any other id is still reported.
+    assert unsupported_numbers("In 2401.00001 [1], unlike 2402.00002.", evidence) == ["2402.00002"]
     # Citation markers, single digits and list numbering are not reported.
     assert unsupported_numbers("1. It uses 3 datasets [12].", evidence) == []

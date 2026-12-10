@@ -102,6 +102,7 @@ class Config:
     description: str
     delivered_chars: int
     hybrid: bool = False  # fuse dense and TF-IDF rankings (Settings.hybrid_search)
+    rerank: bool = False  # reorder with Settings.rerank_model
     live_index: bool = False  # use Settings.index_dir instead of data/benchmark/<name>
 
 
@@ -187,6 +188,7 @@ CONFIGS = {
     "v02_pdf_noheader": Config("v02_pdf_noheader", "structured PDF parse + new chunker, no contextual headers", 0),
     "live_dense": Config("live_dense", "the live index (data/index), dense search only", 0, live_index=True),
     "live_hybrid": Config("live_hybrid", "the live index, dense + TF-IDF fused by RRF", 0, hybrid=True, live_index=True),
+    "live_rerank": Config("live_rerank", "live_hybrid reordered by the cross-encoder", 0, hybrid=True, rerank=True, live_index=True),
 }
 
 
@@ -229,8 +231,8 @@ def run(names: list[str], dataset_path: Path = DATASET) -> dict[str, Any]:
             store = FAISSStore(index_dir=settings.index_dir if cfg.live_index else BENCH_DIR / name)
         finally:
             settings.hybrid_search = hybrid_before
-        store.search("warm-up query", top_k=1)
-        result = evaluate(dataset, lambda q, k: store.search(q, top_k=k), cfg.delivered_chars or max_chars)
+        store.search("warm-up query", top_k=1, rerank=cfg.rerank)
+        result = evaluate(dataset, lambda q, k: store.search(q, top_k=k, rerank=cfg.rerank), cfg.delivered_chars or max_chars)
         report["configs"][name] = {
             "description": cfg.description,
             "index": {k: store.manifest.get(k) for k in ("embedding_model", "num_vectors", "num_papers", "source_formats", "chunking", "contextual_headers")},

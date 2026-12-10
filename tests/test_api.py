@@ -58,7 +58,12 @@ def test_stream_event_sequence_and_result_payload(client):
         "generator",
         "hallucination_checker",
     ]
+    draft = next(e for e in evs if e["event"] == "answer_draft")
+    assert kinds[evs.index(draft) - 1] == "node_update" and evs[evs.index(draft) - 1]["node"] == "generator"
+    assert evs[evs.index(draft) + 1]["node"] == "hallucination_checker"  # shown before the check ends
     result = evs[-2]
+    assert draft["answer_text"] == result["answer_text"] and draft["evidence"] == result["evidence"]
+    assert "hallucination" not in draft and "grounding" not in draft
     assert result["citations"][0]["arxiv_id"] == "2401.00001" and result["citations"][0]["pages"] == "p. 3"
     assert result["evidence"][0]["cited"] is True and result["evidence"][0]["source"] == "faiss"
     assert result["grade"] == "relevant" and result["llm_calls"] == 3

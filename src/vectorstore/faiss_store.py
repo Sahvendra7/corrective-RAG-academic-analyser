@@ -267,8 +267,13 @@ class FAISSStore:
         author_filter: str | None = None,
         paper_ids: list[str] | None = None,
         exclude_ids: set[str] | None = None,
+        rerank: bool = True,
     ) -> list[dict[str, Any]]:
-        """Return up to ``top_k`` distinct chunks ranked by cosine similarity.
+        """Return up to ``top_k`` distinct chunks, best first.
+
+        Candidates are ranked by cosine similarity (fused with TF-IDF when hybrid
+        search is on), then reordered by ``Settings.rerank_model`` unless it is
+        empty or ``rerank`` is False.
 
         ``paper_ids``/``year_filter``/``author_filter`` restrict the search space
         *before* ranking (exact, not post-filtered), and ``exclude_ids`` skips
@@ -283,9 +288,12 @@ class FAISSStore:
         with self._lock:
             encode = getattr(self.embedder, "encode_query", self.embedder.encode)
             vector = encode([query])
-        fetch = top_k + len(exclude_ids) + 10
+        settings = config.get_settings()
+        rerank = rerank and bool(settings.rerank_model)
+        pool = max(top_k, settings.rerank_candidates) if rerank else top_k
+        fetch = pool + len(exclude_ids) + 10
         if self.lexical is not None:
-            fetch = max(fetch, config.get_settings().hybrid_candidates)
+            fetch = max(fetch, settings.hybrid_candidates)
         fetch = min(fetch, len(allowed) if allowed is not None else self.index.ntotal)
         params = None
         if allowed is not None:
@@ -314,9 +322,17 @@ class FAISSStore:
             if fused is not None:
                 result["rrf_score"] = round(fused[row], 5)
             results.append(result)
-            if len(results) >= top_k:
+            if len(results) >= pool:
                 break
-        return results
+        if rerank and len(results) > 1:
+            from src.vectorstore.reranker import rerank_scores
+
+            scores_ce = rerank_scores(settings.rerank_model, query, [r["text"] for r in results])
+            if scores_ce is not None:
+                for r, s in zip(results, scores_ce):
+                    r["rerank_score"] = round(s, 4)
+                results.sort(key=lambda r: -r["rerank_score"])
+        return results[:top_k]
 
     # ── Utility ───────────────────────────────────────────────────────────────
 

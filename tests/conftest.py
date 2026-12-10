@@ -100,13 +100,47 @@ class FakeLLM:
         return _Structured()
 
 
+@dataclass
+class FakeToolLLM:
+    """Scripted tool-calling model for the notes agent: one list of {name, args} per turn."""
+
+    script: list[list[dict]] = field(default_factory=list)
+    structured: dict | None = None  # returned by with_structured_output(...).invoke
+    raises: Exception | None = None
+    seen: list = field(default_factory=list)
+
+    def bind_tools(self, tools):
+        return self
+
+    def invoke(self, messages):
+        self.seen.append(messages)
+        if self.raises:
+            raise self.raises
+        if not self.script:
+            return AIMessage(content="done")
+        calls = self.script.pop(0)
+        return AIMessage(content="", tool_calls=[{**c, "id": f"call_{i}"} for i, c in enumerate(calls)])
+
+    def with_structured_output(self, schema):
+        llm = self
+
+        class _S:
+            def invoke(self, messages):
+                llm.seen.append(messages)
+                return llm.structured
+
+        return _S()
+
+
 @pytest.fixture
 def settings_env(monkeypatch, tmp_path):
     """Isolated settings: hashing embedder, tmp index dir, no keys unless set by the test."""
     for key in ("GEMINI_API_KEY", "TAVILY_API_KEY", "CRAG_GEMINI_API_KEY", "CRAG_TAVILY_API_KEY"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("CRAG_EMBEDDING_MODEL", "hashing")
+    monkeypatch.setenv("CRAG_RERANK_MODEL", "")  # no model download in tests
     monkeypatch.setenv("CRAG_INDEX_DIR", str(tmp_path / "index"))
+    monkeypatch.setenv("CRAG_APP_DB", str(tmp_path / "app.db"))
     # No local LLM server in tests: point at a closed port so the probe fails fast.
     monkeypatch.setenv("CRAG_LLM_PROVIDER", "ollama")
     monkeypatch.setenv("CRAG_LLM_BASE_URL", "http://127.0.0.1:9")
@@ -116,6 +150,13 @@ def settings_env(monkeypatch, tmp_path):
     yield monkeypatch
     config.get_settings.cache_clear()
     llm_factory.reset_llms()
+
+
+@pytest.fixture
+def notebook_db(tmp_path):
+    from src.notebook.db import NotebookDB
+
+    return NotebookDB(tmp_path / "app.db")
 
 
 @pytest.fixture

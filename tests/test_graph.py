@@ -10,7 +10,7 @@ from src.config import get_settings
 from langgraph.graph import END
 
 from src.pipeline.graph import recursion_limit, route_after_grader, route_after_verifier, run_query
-from src.pipeline.nodes.generator import ABSTAIN_MESSAGE, NO_CITATIONS
+from src.pipeline.nodes.generator import ABSTAIN_MESSAGE, NO_CITATIONS, PARTIAL_EVIDENCE, select_evidence
 from src.pipeline.nodes.grader import GRADER_FAILED
 from src.pipeline.nodes.retriever import INDEX_UNAVAILABLE, set_store
 from src.pipeline.nodes.web_search import WEB_DISABLED, WEB_NO_KEY
@@ -46,9 +46,26 @@ def test_ambiguous_loop_is_bounded_and_never_duplicates(tiny_store, fake_llm, se
     ids = [d["chunk_id"] for d in state["documents"]]
     assert len(ids) == len(set(ids)) == 5  # retries fetched new passages only
     assert WEB_NO_KEY in state["warnings"]
-    # Only ambiguous passages and no web results: abstain without a generation call.
-    assert state["evidence"] == [] and "generate" not in fake_llm.calls
-    assert state["generation"].startswith("I could not find evidence")
+    # Only ambiguous passages and no web results: answer from them, flagged as partial evidence.
+    assert len(state["evidence"]) == 5 and "generate" in fake_llm.calls
+    assert PARTIAL_EVIDENCE in state["warnings"]
+
+
+def test_ambiguous_passages_below_the_rerank_floor_are_not_evidence():
+    doc = lambda i, s, g="ambiguous": {"chunk_id": str(i), "grade": g, "source": "faiss", "rerank_score": s}
+    ids = lambda docs: [d["chunk_id"] for d in select_evidence({"documents": docs})]
+    assert ids([doc(1, 1.5), doc(2, -8.0), doc(3, None)]) == ["1", "3"]  # None: not reranked
+    assert ids([doc(1, -8.0), doc(2, -9.0)]) == []  # off-topic question: abstain
+    assert ids([doc(1, 2.0, "relevant"), doc(2, -8.0)]) == ["1", "2"]  # the floor is for the fallback only
+
+
+def test_relevant_passages_come_first_with_ambiguous_neighbours(settings_env):
+    settings_env.setenv("CRAG_MAX_EVIDENCE_DOCS", "3")
+    get_settings.cache_clear()
+    doc = lambda i, g, src="faiss": {"chunk_id": str(i), "grade": g, "source": src}
+    docs = [doc(1, "ambiguous"), doc(2, "irrelevant"), doc(3, "relevant"), doc(4, "ambiguous"), doc(5, "ambiguous")]
+    chosen = select_evidence({"documents": docs})
+    assert [d["chunk_id"] for d in chosen] == ["3", "1", "4"]  # relevant first, irrelevant dropped, capped
 
 
 def test_ambiguous_passages_join_usable_web_results(tiny_store, fake_llm, fake_web, settings_env):

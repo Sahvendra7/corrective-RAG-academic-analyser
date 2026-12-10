@@ -7,10 +7,12 @@ GET  /health        liveness (process is up)
 GET  /ready         readiness: index loaded, LLM key present (503 otherwise)
 GET  /papers        papers in the index (for the UI's paper filter)
 POST /chat          run the pipeline, return the result as JSON
-POST /chat/stream   Server-Sent Events: ``node_update`` per pipeline step, then
-                    ``result`` (answer, citations, evidence, grounding, trace)
-                    and ``done``; or ``error`` then ``done``. Comment lines
+POST /chat/stream   Server-Sent Events: ``node_update`` per pipeline step,
+                    ``answer_draft`` when an answer is written but not yet
+                    checked (again after a rewrite), then ``result`` (answer,
+                    citations, evidence, grounding, trace) and ``done``; or ``error`` then ``done``. Comment lines
                     (``: keepalive``) are sent while a step runs > 15 s.
+/sessions/...      chat sessions with memory; see :mod:`src.api.routes.sessions`
 
 Limits (all from :mod:`src.config`): query length, paper filter size, a
 per-client rate limit (in-memory, per process), a cap on concurrent pipeline
@@ -34,7 +36,7 @@ import logging
 import time
 import uuid
 from contextlib import asynccontextmanager
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Callable
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -45,7 +47,11 @@ from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 from starlette.concurrency import run_in_threadpool
 
+from src.api.routes import notes, sessions
 from src.config import get_settings
+from src.notebook.db import NotebookDB
+from src.notebook.gate import LLMGate
+from src.notebook.notes_agent import run_notes_agent
 from src.pipeline import llm_factory
 from src.pipeline.evidence import pages_label, passage_text
 from src.pipeline.graph import LLM_NOT_CONFIGURED, build_graph, graph_config
@@ -59,6 +65,7 @@ KEEPALIVE_S = 15.0
 MAX_BODY_BYTES = 64 * 1024
 NODE_STATUS = {
     "retriever": "Searching the indexed papers",
+    "draft": "Answering from the top passages",
     "grader": "Checking which passages are relevant",
     "rewriter": "Rewriting the query to retrieve better passages",
     "web_search": "Searching the web",
@@ -157,7 +164,15 @@ def create_app(graph: Any = None) -> FastAPI:
             await run_in_threadpool(get_store)  # load index + embedding model once
         except Exception:
             logger.exception("Index failed to load; /ready will report it")
+        app.state.db = NotebookDB(get_settings().app_db)
+        app.state.gate = LLMGate()
+        app.state.note_jobs = {}  # message_id -> asyncio.Task
+        app.state.note_agent = run_notes_agent
+        app.state.note_index = None  # built on first use: the store may fail to load
+        app.state.db.fail_orphans()
         yield
+        for task in list(app.state.note_jobs.values()):
+            task.cancel()  # fail_orphans marks them on the next start
 
     app = FastAPI(
         title="CRAG Academic Analyzer API",
@@ -256,16 +271,24 @@ def create_app(graph: Any = None) -> FastAPI:
         return StreamingResponse(
             stream_events(g, state, slots, request_id=uuid.uuid4().hex[:12]),
             media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
         )
 
+    app.include_router(sessions.router(limiter, _admit, _graph))
+    app.include_router(notes.router())
     return app
 
 
 async def stream_events(
-    graph: Any, state: dict[str, Any], slots: asyncio.Semaphore, request_id: str
+    graph: Any,
+    state: dict[str, Any],
+    slots: asyncio.Semaphore,
+    request_id: str,
+    finish: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
 ) -> AsyncIterator[str]:
-    """SSE generator. Always ends with a ``done`` event unless the client disconnects."""
+    """SSE generator. Always ends with a ``done`` event unless the client disconnects.
+
+    ``finish(final_state)`` returns extra fields merged into the ``result`` event."""
     deadline = time.monotonic() + get_settings().request_timeout_s
     final: dict[str, Any] | None = None
     async with slots:
@@ -301,9 +324,15 @@ async def stream_events(
                             "request_id": request_id,
                         }
                     )
+                    # Abstentions and failed generations skip the check, so their result follows at once.
+                    if update and update.get("answer_text") and update.get("evidence"):
+                        draft = serialise_result(update)
+                        fields = {k: draft[k] for k in ("answer", "answer_text", "citations", "evidence")}
+                        yield sse({"event": "answer_draft", "request_id": request_id, **fields})
             if final is None:
                 raise RuntimeError("pipeline produced no state")
-            yield sse({"event": "result", "request_id": request_id, **serialise_result(final)})
+            extra = finish(final) if finish is not None else {}
+            yield sse({"event": "result", "request_id": request_id, **serialise_result(final), **extra})
         except asyncio.TimeoutError:
             logger.warning("request %s timed out", request_id)
             yield sse({"event": "error", "code": "timeout", "message": "The pipeline did not finish in time."})
